@@ -784,7 +784,7 @@ function Hemlock:ConfirmationPopup(popupText,frame,pName)
 				for buyrName, buyrToBuy in pairs(self.buyTable.ConfirmationPopup) do
 					if buyrName then
 						if merchandRName == buyrName then
-							reagentPrice = ((buyrToBuy * merchandRPrice) / merchandRQuantity)
+							local reagentPrice = ((buyrToBuy * merchandRPrice) / merchandRQuantity)
 							totalReagentPrice = totalReagentPrice + reagentPrice
 						end
 					end
@@ -1121,6 +1121,7 @@ function Hemlock:BuyVendorItem(pName, count, countTo)
 					end
 					-- Hemlock:Print("|cff7777ffPlanned:",ct.."x"..itemLink);
 					while ct > 0 do
+						local ctam
 						if (ct > itemStackCount) then
 							ctam = itemStackCount
 							-- Hemlock:Print("|cffff7777Buying stack:",ctam.."x".. itemName)
