@@ -44,17 +44,35 @@ local GetCoinTextureString = (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureSt
 -- Poisons now lives in the unified professions window, and its recipes are only
 -- available once that window is showing Poisons and has finished loading.
 local function PoisonsWindowReady()
-	if not (ProfessionsFrame and ProfessionsFrame:IsShown()) then return false end
-	local info = C_TradeSkillUI.GetBaseProfessionInfo()
-	return info ~= nil and info.professionID == POISONS_PROFESSION_ID and C_TradeSkillUI.IsTradeSkillReady()
+	-- Deliberately does NOT require ProfessionsFrame. That global comes from
+	-- Blizzard_Professions, which is load-on-demand: before the professions UI has been
+	-- opened once in a session the global is nil, and a nil check here made this function
+	-- permanently false - which is exactly what left a parked vendor run polling for ten
+	-- minutes and then giving up. What matters is whether poison recipes are readable, and
+	-- the API says so without reference to any frame.
+	local ok, info = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
+	if not ok or type(info) ~= "table" then return false end
+	if info.professionID ~= POISONS_PROFESSION_ID then return false end
+	local readyOk, ready = pcall(C_TradeSkillUI.IsTradeSkillReady)
+	return (readyOk and ready) and true or false
 end
 
+-- Open the Blizzard-panel version of the options. The id has to be the NUMBER Blizzard
+-- assigned the category (see the note in Options.lua); passing the addon name here is
+-- what used to make this command throw. Both calls are pcall'd because a slash command
+-- has no business handing the player a Lua error if this API moves again - it falls
+-- through to Hemlock's own settings window, which is the better panel anyway.
 local function OpenOptionsPanel()
-	if Settings and Settings.OpenToCategory then
-		Settings.OpenToCategory(HemlockOptions.name)
-	elseif InterfaceOptionsFrame_OpenToCategory then
-		InterfaceOptionsFrame_OpenToCategory(HemlockOptions)
+	local panel = HemlockOptions
+	local category = panel and panel.settingsCategory
+	local id = category and ((category.GetID and category:GetID()) or category.ID)
+	if Settings and Settings.OpenToCategory and type(id) == "number" then
+		if pcall(Settings.OpenToCategory, id) then return end
 	end
+	if InterfaceOptionsFrame_OpenToCategory and panel then
+		if pcall(InterfaceOptionsFrame_OpenToCategory, panel) then return end
+	end
+	if Hemlock and Hemlock.OpenConfigWindow then Hemlock:OpenConfigWindow() end
 end
 
 --[[*** Configuration ***]]--
@@ -96,6 +114,19 @@ end
 
 Hemlock = LibStub("AceAddon-3.0"):NewAddon("Hemlock", "AceConsole-3.0", "AceEvent-3.0", "AceTimer-3.0")
 
+-- Shared with VendorRun.lua, which needs the same compatibility shims rather than its own copies.
+Hemlock.api = {
+	GetItemCount = GetItemCount,
+	GetItemInfo = GetItemInfo,
+	GetMerchantItemInfo = GetMerchantItemInfo,
+	GetCoinTextureString = GetCoinTextureString,
+	PoisonsWindowReady = PoisonsWindowReady,
+}
+
+-- Reagents that are not an ingredient of any poison and simply have their own threshold
+-- (Flash Powder). The vendor run needs the list to restock them.
+Hemlock.reagentIDs = reagentIDs
+
 local defaults = {
 	profile = {
 		poisonRequirements = {},
@@ -110,25 +141,224 @@ function Hemlock:Register()
 	local options = {
 		type='group',
 		args = {
-			scan = {
+			-- order matters here now that this tree is also shown as a window: without it
+			-- AceConfigDialog lists everything alphabetically, which buries the settings
+			-- among the one-off buttons.
+			autobuy = {
+				type = "toggle",
+				order = 1,
+				cmdHidden = true,
+				name = self:L("option_vendorRunBuy"),
+				desc = self:L("option_vendorRunBuy_desc"),
+				get = function() return (Hemlock.db.profile.options.vendorRun or "off") ~= "off" end,
+				set = function(_, v)
+					if v then
+						-- Only ever promotes "off" to "buy": ticking this must not quietly
+						-- turn crafting off for someone who had "make" set.
+						if (Hemlock.db.profile.options.vendorRun or "off") == "off" then
+							Hemlock.db.profile.options.vendorRun = "buy"
+						end
+					else
+						Hemlock.db.profile.options.vendorRun = "off"
+					end
+					Hemlock:RefreshOptions()
+				end,
+			},
+			automake = {
+				type = "toggle",
+				order = 2,
+				cmdHidden = true,
+				name = self:L("option_vendorRunMake"),
+				desc = self:L("option_vendorRunMake_desc"),
+				-- Making implies buying, so ticking this turns both on. The pair cannot
+				-- express "make without buy", which is the point of using two of them.
+				get = function() return (Hemlock.db.profile.options.vendorRun or "off") == "make" end,
+				set = function(_, v)
+					Hemlock.db.profile.options.vendorRun = v and "make" or "buy"
+					Hemlock:RefreshOptions()
+				end,
+			},
+			woundIcon = {
+				type = "toggle",
+				order = 9,
+				cmdHidden = true,
+				name = self:L("option_alternativeWoundPoisonIcon"),
+				desc = self:L("option_alternativeWoundPoisonIcon_desc"),
+				get = function() return Hemlock.db.profile.options.alternativeWoundPoisonIcon end,
+				set = function(_, v)
+					Hemlock.db.profile.options.alternativeWoundPoisonIcon = v
+					Hemlock:InitFrames()
+					Hemlock:RefreshOptions()
+				end,
+			},
+			crippleIcon = {
+				type = "toggle",
+				order = 10,
+				cmdHidden = true,
+				name = self:L("option_alternativeCripplingPoisonIcon"),
+				desc = self:L("option_alternativeCripplingPoisonIcon_desc"),
+				get = function() return Hemlock.db.profile.options.alternativeCripplingPoisonIcon end,
+				set = function(_, v)
+					Hemlock.db.profile.options.alternativeCripplingPoisonIcon = v
+					Hemlock:InitFrames()
+					Hemlock:RefreshOptions()
+				end,
+			},
+			autorun = {
+				dialogHidden = true,
+				type = "select",
+				order = 1,
+				name = self:L("option_vendorRun"),
+				desc = self:L("option_vendorRun_desc"),
+				values = {
+					off  = self:L("option_vendorRun_off"),
+					buy  = self:L("option_vendorRun_buy"),
+					make = self:L("option_vendorRun_make"),
+				},
+				get = function() return Hemlock.db.profile.options.vendorRun or "off" end,
+				set = function(_, v)
+					Hemlock.db.profile.options.vendorRun = v
+					Hemlock:Print(self:L("option_vendorRun"), "-|cffffd200", self:L("option_vendorRun_" .. v) .. "|r")
+					Hemlock:RefreshOptions()
+				end,
+			},
+			goldcap = {
+				type = "range",
+				order = 3,
+				name = self:L("option_vendorRunGoldCap"),
+				desc = self:L("option_vendorRunGoldCap_desc"),
+				min = 0,
+				max = 500,
+				step = 1,
+				get = function() return (Hemlock.db.profile.options.vendorRunGoldCap or 0) / 10000 end,
+				set = function(_, v) Hemlock.db.profile.options.vendorRunGoldCap = v * 10000 end,
+			},
+			minimap = {
+				type = "toggle",
+				order = 4,
+				name = self:L("option_minimap"),
+				desc = self:L("option_minimap_desc"),
+				get = function() return not Hemlock.db.profile.options.minimapHide end,
+				set = function(_, v)
+					Hemlock.db.profile.options.minimapHide = not v
+					Hemlock:UpdateMinimapButton()
+				end,
+			},
+			smartPoisonCount = {
+				type = "toggle",
+				order = 5,
+				name = self:L("option_smartPoisonCount"),
+				desc = self:L("option_smartPoisonCount_desc"),
+				get = function() return Hemlock.db.profile.options.smartPoisonCount end,
+				set = function(_, v)
+					Hemlock.db.profile.options.smartPoisonCount = v
+					Hemlock:InitFrames()
+					Hemlock:RefreshOptions()
+				end,
+			},
+			chatMessages = {
+				type = "toggle",
+				order = 6,
+				name = self:L("option_chatMessages"),
+				desc = self:L("option_chatMessages_desc"),
+				get = function() return Hemlock.db.profile.options.chatMessages end,
+				set = function(_, v)
+					Hemlock.db.profile.options.chatMessages = v
+					Hemlock:RefreshOptions()
+				end,
+			},
+			buyConfirmation = {
+				type = "toggle",
+				order = 7,
+				name = self:L("option_buyConfirmation"),
+				desc = self:L("option_buyConfirmation_desc"),
+				get = function() return Hemlock.db.profile.options.buyConfirmation end,
+				set = function(_, v)
+					Hemlock.db.profile.options.buyConfirmation = v
+					Hemlock:RefreshOptions()
+				end,
+			},
+			ignoreLowerRankPoisons = {
+				type = "toggle",
+				order = 8,
+				name = self:L("option_ignoreLowerRankPoisons"),
+				desc = self:L("option_ignoreLowerRankPoisons_desc"),
+				get = function() return Hemlock.db.profile.options.ignoreLowerRankPoisons end,
+				set = function(_, v)
+					Hemlock.db.profile.options.ignoreLowerRankPoisons = v
+					Hemlock:InitFrames()
+					Hemlock:RefreshOptions()
+				end,
+			},
+			run = {
 				type = "execute",
+				order = 20,
+				name = self:L("cmd_run"),
+				desc = self:L("cmd_run_desc"),
+				func = function() Hemlock:StartVendorRun(true) end,
+			},
+			craft = {
+				type = "execute",
+				order = 21,
+				name = self:L("cmd_craft"),
+				desc = self:L("cmd_craft_desc"),
+				func = function() Hemlock:StartCraftOnly() end,
+			},
+			scan = {
+				dialogHidden = true,
+				type = "execute",
+				order = 12,
 				func = function() Hemlock:ScanPoisons(1) end,
 				name = self:L("Scan_Poisons"),
 				desc = self:L("Scan_Poison_Desc")
 			},
+			vrstatus = {
+				dialogHidden = true,
+				type = "execute",
+				order = 13,
+				name = self:L("cmd_vrstatus"),
+				desc = self:L("cmd_vrstatus_desc"),
+				func = function() Hemlock:VendorRunStatus() end,
+			},
+			ui = {
+				dialogHidden = true,
+				type = "execute",
+				order = 14,
+				name = self:L("cmd_ui"),
+				desc = self:L("cmd_ui_desc"),
+				func = function() Hemlock:OpenConfigWindow() end,
+			},
+			craftnow = {
+				dialogHidden = true,
+				type = "execute",
+				order = 90,
+				-- A diagnostic, not a feature: hidden outside -dev builds, which also takes
+				-- it out of the command list and the window.
+				hidden = function() return not Hemlock:IsDev() end,
+				name = "Craft now (test)",
+				desc = "Diagnostic: craft one poison without opening the Poisons window.",
+				func = function() Hemlock:CraftNowTest() end,
+			},
 			reset = {
 				type = "execute",
+				order = 98,
+				-- Only in the window: a misclick there costs every threshold, where typing
+				-- /hemlock reset is already deliberate enough.
+				confirm = function() return Hemlock:L("cmd_reset_desc") end,
 				func = function() Hemlock:Reset() end,
 				name = self:L("cmd_reset"),
 				desc = self:L("cmd_reset_desc"),
 			},
 			options = {
+				dialogHidden = true,
 				type = "execute",
+				order = 99,
 				func = OpenOptionsPanel,
 				name = self:L("cmd_options"),
 				desc = self:L("cmd_options_desc"),
 			},
 			woundicon = {
+				dialogHidden = true,
 				type = "execute",
 				func = function()
 					if Hemlock.db.profile.options.alternativeWoundPoisonIcon == true then
@@ -150,6 +380,7 @@ function Hemlock:Register()
 				desc = self:L("option_alternativeWoundPoisonIcon_desc"),
 			},
 			cripplingicon = {
+				dialogHidden = true,
 				type = "execute",
 				func = function()
 					if Hemlock.db.profile.options.alternativeCripplingPoisonIcon == true then
@@ -171,6 +402,7 @@ function Hemlock:Register()
 				desc = self:L("option_alternativeCripplingPoisonIcon_desc"),
 			},
 			messages = {
+				dialogHidden = true,
 				type = "execute",
 				func = function()
 					if Hemlock.db.profile.options.chatMessages == true then
@@ -190,6 +422,7 @@ function Hemlock:Register()
 				desc = self:L("option_chatMessages_desc"),
 			},
 			smart = {
+				dialogHidden = true,
 				type = "execute",
 				func = function()
 					if Hemlock.db.profile.options.smartPoisonCount == true then
@@ -211,6 +444,7 @@ function Hemlock:Register()
 				desc = self:L("option_smartPoisonCount_desc"),
 			},
 			ranks = {
+				dialogHidden = true,
 				type = "execute",
 				func = function()
 					if Hemlock.db.profile.options.ignoreLowerRankPoisons == true then
@@ -232,6 +466,7 @@ function Hemlock:Register()
 				desc = self:L("option_ignoreLowerRankPoisons_desc"),
 			},
 			confirmation = {
+				dialogHidden = true,
 				type = "execute",
 				func = function()
 					if Hemlock.db.profile.options.buyConfirmation == true then
@@ -355,13 +590,24 @@ function Hemlock:InitializeDB()
 		end)
 	end
 	self.db.defaults.profile.options.smartPoisonCount = false
-	defaults.profile.options.chatMessages = true
+	-- self.db.defaults, not the local `defaults` table: AceDB has already copied that
+	-- one, so writing to it left chatMessages nil and silenced every PrintMessage.
+	self.db.defaults.profile.options.chatMessages = true
 	self.db.defaults.profile.options.buyConfirmation = true
 	self.db.defaults.profile.options.alternativeWoundPoisonIcon = false
 	self.db.defaults.profile.options.alternativeCripplingPoisonIcon = false
 	-- On by default: a stack of Instant Poison I from levelling shouldn't stop Hemlock
 	-- making Instant Poison II. Turn it off to count every rank towards your threshold.
 	self.db.defaults.profile.options.ignoreLowerRankPoisons = true
+	-- The vendor run: "off", "buy" (reagents only) or "make" (buy, then craft). Off by
+	-- default, so updating the addon never starts spending gold on its own.
+	self.db.defaults.profile.options.vendorRun = "off"
+	-- Spend silently up to this much in one run and ask above it, in copper. 0 never asks.
+	self.db.defaults.profile.options.vendorRunGoldCap = 100000
+	-- The minimap button: shown, parked lower left where few addons put anything. The
+	-- angle is in degrees around the minimap's centre and is whatever you drag it to.
+	self.db.defaults.profile.options.minimapHide = false
+	self.db.defaults.profile.options.minimapAngle = 198
 end
 
 function Hemlock:OnInitialize()
@@ -400,6 +646,9 @@ function Hemlock:SPELLS_CHANGED()
 end
 
 function Hemlock:PLAYER_LOGIN()
+	-- Before the class check below: a rogue who has not learned Poisons yet still wants the
+	-- button, and the file does not load at all for anyone who is not a rogue.
+	pcall(self.UpdateMinimapButton, self)
 	-- Detect whether or not we know poison. Profession spells are no longer listed in the
 	-- spellbook tabs on this client, so ask about the Poisons spell directly.
 	local known = IsPlayerSpell and IsPlayerSpell(POISONS_SPELL_ID)
@@ -548,6 +797,9 @@ function Hemlock:MakeFrame(itemID, space, lastFrame, frameType)
 		end)
 		f:SetScript("OnClick", function(self, button)
 			if (button == "LeftButton") then
+				-- A vendor run parked waiting for the Poisons window: this click is a real
+				-- hardware event, so it can open the window where the run could not. Let it
+				-- finish the whole run instead of just this one poison.
 				local wanted = Hemlock.db.profile.poisonRequirements[itemName] or 0
 				local have = Hemlock:GetPoisonsInInventory(itemName)
 				if wanted <= have then
@@ -690,6 +942,17 @@ function Hemlock:DebugPoison(input)
 	for k, v in pairs(self.db.profile.poisonRequirements) do keys[#keys + 1] = k .. "=" .. tostring(v) end
 	out("stored amounts: " .. table.concat(keys, ", "))
 	out("poisons window ready=" .. tostring(PoisonsWindowReady()))
+	local cached = self.GetCachedRecipe and self:GetCachedRecipe(name)
+	if cached then
+		local bits = {}
+		for _, r in ipairs(cached.reagents or {}) do
+			bits[#bits + 1] = r.count .. "x " .. tostring(r.name) .. " (" .. tostring(r.id) .. ")"
+		end
+		out("remembered recipe: id=" .. tostring(cached.id) .. " makes=" .. tostring(cached.makes)
+			.. " reagents=" .. table.concat(bits, ", "))
+	else
+		out("remembered recipe: NONE - the vendor run cannot plan this poison")
+	end
 	if not PoisonsWindowReady() then
 		out("open the Poisons window and run this again for recipe details")
 		return
@@ -870,12 +1133,18 @@ function Hemlock:RefreshOptions()
 		HemlockCheckBoxBuyConfirmation:SetChecked(Hemlock.db.profile.options.buyConfirmation)
 		HemlockCheckBoxIgnoreLowerRankPoisons:SetChecked(Hemlock.db.profile.options.ignoreLowerRankPoisons)
 	end
+	if HemlockCheckBoxVendorRunBuy then
+		local mode = Hemlock.db.profile.options.vendorRun or "off"
+		HemlockCheckBoxVendorRunBuy:SetChecked(mode ~= "off")
+		HemlockCheckBoxVendorRunMake:SetChecked(mode == "make")
+	end
 end
 
 function Hemlock:MERCHANT_SHOW()
 	local localclass, trueclass = UnitClass("player")
 	-- We clean the previous buy queue to be safe...
 	for k, v in pairs(self.buyTable.OnQueue) do self.buyTable.OnQueue[k] = nil end
+	self.vendorRunArmed = false
 	-- knowing Poisons is settled at login; the classic IsUsableSpell check is not needed
 	if trueclass ~= "ROGUE" or not self.poisonSpellName or not self.enabled then return end
 	if not self.inited then
@@ -904,6 +1173,12 @@ function Hemlock:MERCHANT_SHOW()
 			if link and strfind(link, "Hitem:5173:") then
 				HemlockFrame:Show()
 				Hemlock:BAG_UPDATE()
+				-- This is a poison vendor, so the vendor run belongs here. Wait a moment first:
+				-- merchant prices are only readable once the item data has loaded.
+				if not self.vendorRunArmed then
+					self.vendorRunArmed = true
+					C_Timer.After(0.5, function() Hemlock:StartVendorRun() end)
+				end
 				-- Update initial inventory
 				for reagent = 1, GetMerchantNumItems() do
 					local id = GetMerchantItemID(reagent)
@@ -926,6 +1201,17 @@ function Hemlock:MERCHANT_SHOW()
 end
 
 function Hemlock:MERCHANT_CLOSED()
+	self.vendorRunArmed = false
+	-- Buying needs the vendor, crafting does not, so a closed vendor ends the buy phase and
+	-- leaves a run that has got as far as crafting alone.
+	if self.vendorRun and self.vendorRun.phase == "buying" then
+		self:FinishVendorBuy()
+	elseif self.vendorRun and self.vendorRun.phase == "planning" then
+		-- The spending confirmation was never answered. Clear it, or the check that stops
+		-- two runs overlapping would block every later run until a reload.
+		StaticPopup_Hide("HEMLOCK_VENDORRUN")
+		self.vendorRun = nil
+	end
 	local popup_confirmation = StaticPopupDialogs["HEMLOCK_CONFIRMATION"]
 	if popup_confirmation then
 		if confirmationCheckBoxFrame then confirmationCheckBoxFrame:Hide() end
@@ -983,6 +1269,12 @@ function Hemlock:BAG_UPDATE(bag_id)
 		end
 		-- Enable Hemlock frames if the queue is empty
 		if OnQueueReagents < 1 then
+			-- Everything bought has landed in the bags: that is the vendor run's cue to craft.
+			-- Deferred by a frame so this handler finishes first - crafting opens the Poisons
+			-- window, which may well close the merchant frame the loops below still read.
+			if self.vendorRun and self.vendorRun.phase == "buying" then
+				C_Timer.After(0, function() Hemlock:FinishVendorBuy() end)
+			end
 			-- Hemlock:Print("|cff77ff77Enable frames|r")
 			for k, v in pairs(self.frames) do
 				v:Enable()
@@ -1018,8 +1310,15 @@ function Hemlock:GetPoisonsInInventory(name)
 	-- Every rank counts towards the threshold.
 	local totalCount = 0
 	local rankStrings = {" X", " IX", " VIII", " VII", " VI", " V", " IV", " III", " II", " I", "I", ""}
+	local parts = {}
 	for _, suffix in ipairs(rankStrings) do
-		totalCount = totalCount + (GetItemCount(name .. suffix) or 0)
+		local n = GetItemCount(name .. suffix) or 0
+		if n > 0 then tinsert(parts, (name .. suffix) .. "=" .. n) end
+		totalCount = totalCount + n
+	end
+	-- This path is the prime suspect for an inflated count, so say what it added up.
+	if self.VRLog then
+		self:VRLog("    allranks %s total=%d [%s]", tostring(name), totalCount, table.concat(parts, " "))
 	end
 	return totalCount
 end
@@ -1028,23 +1327,40 @@ end
 -- Classic used a fixed 0.1s delay; recipes here load asynchronously, so poll briefly.
 function Hemlock:WithPoisonsWindow(fn)
 	if PoisonsWindowReady() then
+		if self.VRLog then self:VRLog("WithPoisonsWindow: already open, running") end
 		pcall(self.RefreshRankCache, self)
-		return fn()
+		local fnOk, fnErr = pcall(fn)
+		if not fnOk and self.VRLog then self:VRLog("ERROR in WithPoisonsWindow callback: %s", tostring(fnErr)) end
+		return
 	end
 	local ok, opened = pcall(C_TradeSkillUI.OpenTradeSkill, POISONS_PROFESSION_ID)
+	if self.VRLog then self:VRLog("WithPoisonsWindow: OpenTradeSkill ok=%s opened=%s", tostring(ok), tostring(opened)) end
 	if not (ok and opened) then
-		CastSpellByName(self.poisonSpellName)
+		local castOk, castErr = pcall(CastSpellByName, self.poisonSpellName)
+		if self.VRLog then self:VRLog("WithPoisonsWindow: CastSpellByName(%s) ok=%s err=%s",
+			tostring(self.poisonSpellName), tostring(castOk), tostring(castErr)) end
 	end
 	local tries = 0
 	local function wait()
 		tries = tries + 1
 		if PoisonsWindowReady() then
+			if self.VRLog then self:VRLog("WithPoisonsWindow: ready after %d tries, running", tries) end
 			pcall(self.RefreshRankCache, self) -- note each poison's highest rank while we can
-			fn()
-		elseif tries < 30 then
+			local fnOk, fnErr = pcall(fn)
+			if not fnOk and self.VRLog then self:VRLog("ERROR in WithPoisonsWindow callback: %s", tostring(fnErr)) end
+		elseif tries < 25 then
 			C_Timer.After(0.1, wait)
 		else
+			if self.VRLog then self:VRLogWindow("WithPoisonsWindow gave up") end
 			self:Print(self:L("poisons_window_failed"))
+			-- What we actually saw, so "it would not open" can be told apart from a window
+			-- that opened on the wrong profession or never reported itself ready.
+			local info = C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo()
+			self:Print(("|cff999999shown=%s profession=%s ready=%s openedviaapi=%s|r"):format(
+				tostring(ProfessionsFrame and ProfessionsFrame:IsShown()),
+				tostring(info and info.professionID),
+				tostring(C_TradeSkillUI.IsTradeSkillReady and C_TradeSkillUI.IsTradeSkillReady()),
+				tostring(opened)))
 		end
 	end
 	C_Timer.After(0.1, wait)
@@ -1070,7 +1386,10 @@ end
 function Hemlock:RefreshRankCache()
 	if not PoisonsWindowReady() then return end
 	for poisonName in pairs(self.db.profile.poisonRequirements or {}) do
-		self:GetMaxPoisonRank(poisonName) -- caches as a side effect
+		local _, recipeID = self:GetMaxPoisonRank(poisonName) -- caches as a side effect
+		-- The vendor run plans its shopping from this, because standing at a vendor the
+		-- Poisons window is shut and the recipes cannot be read at all.
+		if self.RememberRecipe then self:RememberRecipe(poisonName, recipeID) end
 	end
 end
 
@@ -1100,7 +1419,15 @@ function Hemlock:GetMaxPoisonRank(poisonName)
 			end
 		end
 	end
-	if not ranks[1] then return end -- recipe not learned; bail gracefully instead of erroring
+	if not ranks[1] then
+		-- The live scan came back empty. That is not proof the poison is unknown: the
+		-- recipe list may not be populated yet. Prefer what we remembered, because a nil
+		-- here sends GetPoisonsInInventory down its count-every-rank path, where leftover
+		-- low ranks clear the threshold and the poison is skipped as "already stocked".
+		local cachedName, cachedID = self:GetCachedRank(poisonName)
+		if cachedName then return cachedName, cachedID end
+		return -- genuinely nothing known; the caller counts every rank instead
+	end
 	self:RememberRank(poisonName, ranks[1][1], ranks[1][2])
 	return ranks[1][1], ranks[1][2]
 end

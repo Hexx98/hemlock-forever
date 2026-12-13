@@ -1,15 +1,23 @@
 if (select(2, UnitClass("player"))) ~= "ROGUE" then return end
 local addOnName = ...
 
--- main frame
-frame = CreateFrame("Frame","HemlockOptions")
+-- main frame. Local on purpose: this used to be a plain global called `frame`, which is
+-- about the most collidable name an addon can leave lying around in _G. Everything below
+-- uses the OnShow handler's own `frame` parameter, so nothing else had to change.
+local frame = CreateFrame("Frame","HemlockOptions")
 frame.name = addOnName
 -- InterfaceOptions_AddCategory was replaced by the Settings API on modern clients.
 if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
 	local category = Settings.RegisterCanvasLayoutCategory(frame, frame.name)
-	category.ID = frame.name
+	-- Do NOT overwrite category.ID. Blizzard puts a NUMBER there, and that number is what
+	-- C_SettingsUtil.OpenSettingsPanel wants; writing the addon's name over it is what made
+	-- /hemlock options throw "bad argument #1 to 'OpenSettingsPanel' (outside of expected
+	-- range)" - a string where an integer was being range-checked. Keep the real id and
+	-- hand the category itself to whoever needs to open this panel.
 	Settings.RegisterAddOnCategory(category)
-elseif InterfaceOptions_AddCategory then
+	frame.settingsCategory = category
+end
+if not frame.settingsCategory and InterfaceOptions_AddCategory then
 	InterfaceOptions_AddCategory(frame)
 end
 frame:Hide()
@@ -99,11 +107,47 @@ frame:SetScript("OnShow", function(frame)
 	ignoreLowerRankPoisons:SetChecked(Hemlock.db.profile.options.ignoreLowerRankPoisons)
 	ignoreLowerRankPoisons:SetPoint("TOPLEFT", buyConfirmation, "BOTTOMLEFT", 0, -8)
 
+	-- The vendor run is one three-state setting ("off" / "buy" / "make") shown as two
+	-- checkboxes, so the nonsense combination - make without buy - cannot be ticked.
+	-- Blizzard's dropdown templates are unreliable on this client; two checkboxes are not.
+	vendorRunBuy = newCheckbox(
+		"VendorRunBuy",
+		Hemlock:L("option_vendorRunBuy"),
+		Hemlock:L("option_vendorRunBuy_desc"),
+		function(self, value)
+			if value then
+				if (Hemlock.db.profile.options.vendorRun or "off") == "off" then
+					Hemlock.db.profile.options.vendorRun = "buy"
+				end
+			else
+				Hemlock.db.profile.options.vendorRun = "off"
+			end
+			if HemlockCheckBoxVendorRunMake then
+				HemlockCheckBoxVendorRunMake:SetChecked(Hemlock.db.profile.options.vendorRun == "make")
+			end
+		end)
+	vendorRunBuy:SetChecked((Hemlock.db.profile.options.vendorRun or "off") ~= "off")
+	vendorRunBuy:SetPoint("TOPLEFT", ignoreLowerRankPoisons, "BOTTOMLEFT", 0, -8)
+
+	vendorRunMake = newCheckbox(
+		"VendorRunMake",
+		Hemlock:L("option_vendorRunMake"),
+		Hemlock:L("option_vendorRunMake_desc"),
+		function(self, value)
+			-- Making implies buying, so ticking this turns both on.
+			Hemlock.db.profile.options.vendorRun = value and "make" or "buy"
+			if HemlockCheckBoxVendorRunBuy then
+				HemlockCheckBoxVendorRunBuy:SetChecked(true)
+			end
+		end)
+	vendorRunMake:SetChecked((Hemlock.db.profile.options.vendorRun or "off") == "make")
+	vendorRunMake:SetPoint("TOPLEFT", vendorRunBuy, "BOTTOMLEFT", 16, -8)
+
 	local reset = CreateFrame("Button", "HemlockResetButton", frame, "UIPanelButtonTemplate")
 	reset:SetText(Hemlock:L("option_reset_button"))
 	reset:SetWidth(177)
 	reset:SetHeight(24)
-	reset:SetPoint("TOPLEFT", ignoreLowerRankPoisons, "BOTTOMLEFT", 17, -15)
+	reset:SetPoint("TOPLEFT", vendorRunMake, "BOTTOMLEFT", 1, -15)
 	reset:SetScript("OnClick", function()
 		Hemlock:Reset();
 		PlaySound(856);

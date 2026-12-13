@@ -1,5 +1,5 @@
 ## Interface: 16001
-## Version: 1.1.0-forever
+## Version: 1.2.2
 ## Title: Hemlock Forever
 ## Notes: Minimalistic addon to automate poison buying and creation, for WoW Forever
 ## Author: Antiarc, Grome (original). WoW Forever port by Hexx.
@@ -7,10 +7,12 @@
 ## SavedVariables: HemlockDB
 ## SavedVariablesPerCharacter: HemlockDBPC
 ## X-Category: Rogue
+## AddonCompartmentFunc: Hemlock_OnAddonCompartmentClick
+## IconTexture: Interface\AddOns\HemlockForever\media\icon.tga
 
 Libs\LibStub\LibStub.lua
 Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
-Libs\AceGUI-3.0\AceGUI-3.0.lua
+Libs\AceGUI-3.0\AceGUI-3.0.xml
 Libs\AceConfig-3.0\AceConfigRegistry-3.0\AceConfigRegistry-3.0.lua
 Libs\AceConfig-3.0\AceConfigCmd-3.0\AceConfigCmd-3.0.lua
 Libs\AceConfig-3.0\AceConfigDialog-3.0\AceConfigDialog-3.0.lua
