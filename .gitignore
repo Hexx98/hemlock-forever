@@ -3,12 +3,6 @@
 media/icon-256.png
 media/icon-preview.png
 
-# The full-resolution CurseForge artwork. Held out deliberately: this repo is public, and a
-# 2.4 MB original is both the one asset worth protecting and the one thing that cannot be
-# taken back out of git history later. make-icon.py falls back to drawing a plain corked
-# vial when it is absent, so the build still runs without it.
-media/logo-source.png
-
 # Leftovers from the old SavedVariables junction workaround, if any survive.
 SV_Account/
 SV_Char/
