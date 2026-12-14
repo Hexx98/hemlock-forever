@@ -114,7 +114,9 @@ end
 
 Hemlock = LibStub("AceAddon-3.0"):NewAddon("Hemlock", "AceConsole-3.0", "AceEvent-3.0", "AceTimer-3.0")
 
--- Shared with VendorRun.lua, which needs the same compatibility shims rather than its own copies.
+-- Shared with VendorRun.lua and Minimap.lua, which need the same compatibility shims rather than
+-- their own copies. The shims above are file-locals and are NOT visible in those files: every new
+-- file must take them from here. Forgetting caused the 1.2.1 minimap tooltip bug.
 Hemlock.api = {
 	GetItemCount = GetItemCount,
 	GetItemInfo = GetItemInfo,
