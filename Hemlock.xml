@@ -1,6 +1,6 @@
 <Ui>
 	<Script file="localization.lua" />
-	<Script file="options.lua" />
+	<Script file="Options.lua" />
 	<Script file="Hemlock.lua" />
 	<Script file="VendorRun.lua" />
 	<Script file="Minimap.lua" />

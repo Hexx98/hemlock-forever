@@ -44,7 +44,7 @@ end
 -- Lua errors, BugGrabber is deliberately quietened in this install, and there is no way to
 -- copy chat text out of the client anyway. Capped, and reset at the start of each run.
 local TRACE_MAX = 300
-local BUILD = "1.2.2" -- bumped by hand; the TOC version can be served stale from launch
+local BUILD = "1.2.3" -- bumped by hand; the TOC version can be served stale from launch
 Hemlock.build = BUILD
 
 -- Diagnostics are gated on this rather than on the TOC version, which can be served from a
