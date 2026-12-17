@@ -576,19 +576,60 @@ function Hemlock:Register()
 	self.db:RegisterDefaults(defaults)
 end
 
+-- Put a real key in the live profile, not just in the defaults table.
+--
+-- The options tree is built once, by iterating these two tables with pairs(), and pairs()
+-- cannot see a key that exists only as an AceDB default - so with nothing but defaults there
+-- is nothing to show. The only code that ever wrote a real key was MakeFrame, which runs from
+-- MERCHANT_SHOW. A rogue who had never opened a poison vendor therefore got a settings window
+-- with no poisons in it, and a vendor run whose plan was empty, so the craft prompts never
+-- came either. Every existing user had walked through that one door; the Reagent Economy
+-- legacy perk removes the reason to visit a poison vendor at all, which is how it surfaced.
+function Hemlock:SeedThreshold(which, itemName)
+	if not itemName then return end
+	local t = self.db and self.db.profile and self.db.profile[which]
+	if not t then return end
+	-- nil, not falsy: a saved threshold of 0 is a real answer and must not be overwritten.
+	if t[itemName] == nil then
+		t[itemName] = 0
+		self:RebuildOptionsTable()
+	end
+end
+
+-- ContinueOnItemLoad fires once per item, so coalesce into a single rebuild on the next frame.
+function Hemlock:RebuildOptionsTable()
+	if self.optionsRefreshPending then return end
+	self.optionsRefreshPending = true
+	C_Timer.After(0, function()
+		self.optionsRefreshPending = nil
+		if not self.db then return end
+		-- Idempotent: AceConfigRegistry replaces the table registered under this name, and
+		-- AceConsole overwrites /hemlock rather than adding a second copy of it.
+		pcall(self.Register, self)
+		local reg = LibStub("AceConfigRegistry-3.0", true)
+		if reg then pcall(reg.NotifyChange, reg, "Hemlock") end
+	end)
+end
+
 function Hemlock:InitializeDB()
 	for k,v in ipairs(poisonIDs) do
 		local item = Item:CreateFromItemID(v)
 		item:ContinueOnItemLoad(function()
-			local itemName = GetItemInfo(v)
-			defaults.profile.poisonRequirements[StripPoisonRank(itemName)] = 0
+			local itemName = StripPoisonRank(GetItemInfo(v))
+			if itemName then
+				defaults.profile.poisonRequirements[itemName] = 0
+				Hemlock:SeedThreshold("poisonRequirements", itemName)
+			end
 		end)
 	end
 	for k,v in ipairs(reagentIDs) do
 		local item = Item:CreateFromItemID(v)
 		item:ContinueOnItemLoad(function()
 			local itemName = GetItemInfo(v)
-			defaults.profile.reagentRequirements[itemName] = 0
+			if itemName then
+				defaults.profile.reagentRequirements[itemName] = 0
+				Hemlock:SeedThreshold("reagentRequirements", itemName)
+			end
 		end)
 	end
 	self.db.defaults.profile.options.smartPoisonCount = false
