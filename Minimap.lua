@@ -76,7 +76,6 @@ end
 
 --[[*** The quick menu ***]]--
 
-local dropdown
 
 local function SetMode(mode)
 	Hemlock.db.profile.options.vendorRun = mode
@@ -234,12 +233,7 @@ local function CreateButton()
 			return
 		end
 		if mouseButton == "RightButton" then
-			if dropdown and dropdown:IsShown() then
-				dropdown:Hide()
-				return
-			end
-			dropdown = LibStub("LibDropdown-1.0"):OpenAce3Menu(QuickMenu())
-			dropdown:SetPoint("TOPRIGHT", self, "BOTTOMLEFT", 0, 0)
+			Hemlock:OpenButtonMenu(QuickMenu(), self, true)
 		else
 			Hemlock:OpenConfigWindow()
 		end

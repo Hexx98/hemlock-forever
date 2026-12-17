@@ -114,9 +114,7 @@ end
 
 Hemlock = LibStub("AceAddon-3.0"):NewAddon("Hemlock", "AceConsole-3.0", "AceEvent-3.0", "AceTimer-3.0")
 
--- Shared with VendorRun.lua and Minimap.lua, which need the same compatibility shims rather than
--- their own copies. The shims above are file-locals and are NOT visible in those files: every new
--- file must take them from here. Forgetting caused the 1.2.1 minimap tooltip bug.
+-- Shared with VendorRun.lua, which needs the same compatibility shims rather than its own copies.
 Hemlock.api = {
 	GetItemCount = GetItemCount,
 	GetItemInfo = GetItemInfo,
@@ -581,14 +579,14 @@ function Hemlock:InitializeDB()
 		local item = Item:CreateFromItemID(v)
 		item:ContinueOnItemLoad(function()
 			local itemName = GetItemInfo(v)
-			defaults.profile.poisonRequirements[StripPoisonRank(itemName)] = 0
+			if itemName then defaults.profile.poisonRequirements[StripPoisonRank(itemName)] = 0 end
 		end)
 	end
 	for k,v in ipairs(reagentIDs) do
 		local item = Item:CreateFromItemID(v)
 		item:ContinueOnItemLoad(function()
 			local itemName = GetItemInfo(v)
-			defaults.profile.reagentRequirements[itemName] = 0
+			if itemName then defaults.profile.reagentRequirements[itemName] = 0 end
 		end)
 	end
 	self.db.defaults.profile.options.smartPoisonCount = false
@@ -622,6 +620,7 @@ function Hemlock:OnInitialize()
 	end
 	self.enabled = false
 	self:RegisterEvent("MERCHANT_SHOW");
+	self:RegisterEvent("MERCHANT_UPDATE");
 	self:RegisterEvent("MERCHANT_CLOSED");
 	self:RegisterEvent("BAG_UPDATE");
 	self:RegisterEvent("PLAYER_LOGIN");
@@ -636,7 +635,7 @@ function Hemlock:OnInitialize()
 	self.buyTable["CurrentInventory"] = {}
 	self.buyTable["OnQueue"] = {}
 	self.buyTable["ConfirmationPopup"] = {}
-	self.inited = false
+	
 end
 
 -- Fires whenever the spellbook changes, so it is the hook for learning Poisons mid-session.
@@ -672,6 +671,38 @@ function Hemlock:PLAYER_LOGIN()
 	end
 end
 
+-- LibDropdown recycles root frames. Check the menu data before closing one.
+local activeMenu, activeData, activeOwner
+function Hemlock:CloseButtonMenu(vendorOnly)
+	if activeMenu and activeMenu.data == activeData and activeMenu:IsShown()
+		and (not vendorOnly or activeOwner ~= "minimap") then
+		activeMenu:Hide()
+		activeMenu, activeData, activeOwner = nil, nil, nil
+		return true
+	end
+end
+
+function Hemlock:OpenButtonMenu(data, button, minimap)
+	local owner = minimap and "minimap" or button
+	local same = activeOwner == owner
+	if self:CloseButtonMenu() and same then return end
+	local menu = LibStub("LibDropdown-1.0"):OpenAce3Menu(data)
+	activeMenu, activeData, activeOwner = menu, data, owner
+	-- Snapshot the button position without connecting its anchor family to the menu.
+	local scale = button:GetEffectiveScale() / menu:GetEffectiveScale()
+	local x, y
+	if minimap then
+		x, y = button:GetLeft(), button:GetBottom()
+	else
+		x, y = button:GetRight(), button:GetTop()
+	end
+	if not x or not y then return end
+	menu:ClearAllPoints()
+	menu:SetClampedToScreen(true)
+	menu:SetPoint(minimap and "TOPRIGHT" or "TOPLEFT", UIParent, "BOTTOMLEFT",
+		x * scale + (minimap and 0 or 3), y * scale + (minimap and 0 or 1))
+end
+
 function Hemlock:MakeFrame(itemID, space, lastFrame, frameType)
 	local woundPoison = false
 	local cripplingPoison = false
@@ -704,6 +735,7 @@ function Hemlock:MakeFrame(itemID, space, lastFrame, frameType)
 		f = CreateFrame("Button", "HemlockPoisonButton" .. itemID, HemlockFrame, "HemlockPoisonTemplate")
 		tinsert(self.frames, f)
 	end
+	f:ClearAllPoints()
 	if self.frameIndex == 0 then
 		f:SetPoint("TOP", HemlockFrame, "TOP", 0, space)
 	else
@@ -776,9 +808,7 @@ function Hemlock:MakeFrame(itemID, space, lastFrame, frameType)
 
 		f:RegisterForClicks("LeftButtonUp", "RightButtonUp");
 		f:SetScript("OnEnter", function()
-				if (LDDMenu) then
-					LDDMenu:Release();
-				end
+				Hemlock:CloseButtonMenu(true)
 				GameTooltip:Hide();
 				GameTooltip:SetOwner(UIParent,"ANCHOR_NONE");
 				GameTooltip:SetPoint("LEFT", "HemlockPoisonButton" .. itemID, "RIGHT",3, 0);
@@ -816,8 +846,7 @@ function Hemlock:MakeFrame(itemID, space, lastFrame, frameType)
 			end
 			if (button == "RightButton") then
 				GameTooltip:Hide();
-				LDDMenu = LibStub("LibDropdown-1.0"):OpenAce3Menu(menu)
-				LDDMenu:SetPoint("TOPLEFT", "HemlockPoisonButton" .. itemID, "TOPRIGHT", 3, 1);
+				Hemlock:OpenButtonMenu(menu, f)
 			end
 		end)
 	else
@@ -870,9 +899,7 @@ function Hemlock:MakeFrame(itemID, space, lastFrame, frameType)
 		Hemlock:ButtonText(f,itemName,frameType)
 		f:RegisterForClicks("LeftButtonUp", "RightButtonUp");
 		f:SetScript("OnEnter", function()
-				if (LDDMenu) then
-					LDDMenu:Release();
-				end
+				Hemlock:CloseButtonMenu(true)
 				GameTooltip:Hide();
 				GameTooltip:SetOwner(UIParent,"ANCHOR_NONE");
 				GameTooltip:SetPoint("LEFT", "HemlockPoisonButton" .. itemID, "RIGHT", 3, 0);
@@ -887,7 +914,7 @@ function Hemlock:MakeFrame(itemID, space, lastFrame, frameType)
 		end)
 		f:SetScript("OnClick", function(self, button)
 			if (button == "LeftButton") then
-				local toBuy = Hemlock.db.profile.reagentRequirements[itemName] - GetItemCount(itemName)
+				local toBuy = (Hemlock.db.profile.reagentRequirements[itemName] or 0) - GetItemCount(itemName)
 				if toBuy > 0 then
 					f:Disable()
 					f:GetNormalTexture():SetDesaturated(true)
@@ -899,8 +926,7 @@ function Hemlock:MakeFrame(itemID, space, lastFrame, frameType)
 			end
 			if (button == "RightButton") then
 				GameTooltip:Hide();
-				LDDMenu = LibStub("LibDropdown-1.0"):OpenAce3Menu(menu)
-				LDDMenu:SetPoint("TOPLEFT", "HemlockPoisonButton" .. itemID, "TOPRIGHT", 3, 1);
+				Hemlock:OpenButtonMenu(menu, f)
 			end
 		end)
 	end
@@ -929,7 +955,7 @@ function Hemlock:InitFrames()
 	if lastFrame then
 		HemlockFrame:SetHeight((lastFrame:GetHeight() + math.abs(space)) * self.frameIndex + math.abs(space))
 	else
-		Hemlock:Reset()
+		HemlockFrame:Hide()
 	end
 end
 
@@ -981,6 +1007,8 @@ end
 
 function Hemlock:OnDisable()
 	self.enabled = false
+	self.visit = nil
+	HemlockFrame:Hide()
 end
 
 function Hemlock:Reset()
@@ -1002,7 +1030,7 @@ end
 function Hemlock:ButtonText(f,itemName,frameType)
 	if frameType == 1 then
 		-- Color the text based on inventory and requirements
-		local poisonRequirement = self.db.profile.poisonRequirements[itemName]
+		local poisonRequirement = self.db.profile.poisonRequirements[itemName] or 0
 		local poisonInventory = self:GetPoisonsInInventory(itemName)
 		if (poisonRequirement > poisonInventory) then
 			color = "|cffff0055"
@@ -1086,14 +1114,12 @@ function Hemlock:ConfirmationPopupAccepted(frame,pName)
 	self:ScheduleTimer((function() frame:Enable(); frame:GetNormalTexture():SetDesaturated(false); end), 10)
 	for rName, rToBuy in pairs(self.buyTable.ConfirmationPopup) do
 		if rName then
-			-- Add reagents to OnQueue
-			if Hemlock.buyTable.OnQueue[rName] then
-				Hemlock.buyTable.OnQueue[rName] = Hemlock.buyTable.OnQueue[rName] + rToBuy
-			else
-				self.buyTable.OnQueue[rName] = rToBuy
-			end
-			local buyResult = self:BuyVendorItem(rName, rToBuy)
-			if not buyResult then
+			local queue = self.buyTable.OnQueue
+			local previous = queue[rName]
+			if not previous then self.buyTable.InitialInventory[rName] = GetItemCount(rName) end
+			queue[rName] = (previous or 0) + rToBuy
+			if not self:BuyVendorItem(rName, rToBuy) then
+				queue[rName] = previous
 				Hemlock:PrintMessage(self:L("unableToBuy", rToBuy, pName))
 				self.noMessage = true
 			else
@@ -1142,68 +1168,107 @@ function Hemlock:RefreshOptions()
 	end
 end
 
-function Hemlock:MERCHANT_SHOW()
-	local localclass, trueclass = UnitClass("player")
-	-- We clean the previous buy queue to be safe...
-	for k, v in pairs(self.buyTable.OnQueue) do self.buyTable.OnQueue[k] = nil end
-	self.vendorRunArmed = false
-	-- knowing Poisons is settled at login; the classic IsUsableSpell check is not needed
-	if trueclass ~= "ROGUE" or not self.poisonSpellName or not self.enabled then return end
-	if not self.inited then
-		self:InitFrames()
-		self.inited = true
+-- A merchant can open before its stock, links or button textures are cached.
+-- Keep each retry tied to this visit, including the delayed automatic purchase.
+local function scanVendor(self, visit)
+	if self.visit ~= visit or visit.done or not self.enabled then return end
+	if not MerchantFrame or not MerchantFrame:IsVisible() then return end
+	if not self.poisonSpellName then self:PLAYER_LOGIN() end
+	if not self.poisonSpellName then return end
+	local n = GetMerchantNumItems() or 0
+	local ready = n > 0
+	for i = 1, n do
+		local id = GetMerchantItemID(i)
+		if not id or id == 0 then
+			id = tonumber((GetMerchantItemLink(i) or ""):match("item:(%d+)"))
+		end
+		if id == 5173 then visit.poison = true end
+		local name, _, price = GetMerchantItemInfo(i)
+		if not id or not name or not price then ready = false end
 	end
-	HemlockFrame:Hide()
-	-- Autobuy part
-	for itemName, v in pairs(self.db.profile.autoBuy) do
-		if v then
-			local toBuy = self.db.profile.reagentRequirements[itemName] - GetItemCount(itemName)
-			if toBuy > 0 then
-				Hemlock:BuyVendorItem(itemName, toBuy)
+
+	if visit.poison and not visit.buttons then
+		local loaded = 0
+		for _, ids in ipairs({poisonIDs, reagentIDs}) do
+			for _, id in ipairs(ids) do
+				if GetItemInfo(id) then
+					loaded = loaded + 1
+				elseif not visit.waiting[id] then
+					visit.waiting[id] = true
+					Item:CreateFromItemID(id):ContinueOnItemLoad(function()
+						if self.visit == visit then self:MERCHANT_UPDATE() end
+					end)
+				end
+			end
+		end
+		if loaded > (visit.loaded or 0) then
+			visit.loaded = loaded
+			self:InitFrames()
+			if self.frameIndex > 0 then
+				HemlockFrame:Show()
+				self:BAG_UPDATE()
+			end
+		end
+		visit.buttons = loaded == #poisonIDs + #reagentIDs
+	end
+
+	if not ready then return end
+	visit.pendingBuy = false
+	for name, enabled in pairs(self.db.profile.autoBuy) do
+		if enabled and not visit.checked[name] then
+			local short = (self.db.profile.reagentRequirements[name] or 0) - GetItemCount(name)
+			visit.checked[name] = true
+			if short > 0 and not self:BuyVendorItem(name, short) then
+				visit.checked[name] = nil
+				visit.pendingBuy = true
 			end
 		end
 	end
-	-- Check marchand items
-	local haveNils = false
-	self.claimedReagents = {}
-	for i = 1, GetMerchantNumItems() do
-		local id = GetMerchantItemID(i)
-		local item = Item:CreateFromItemID(id)
-		item:ContinueOnItemLoad(function()
-			local link = GetMerchantItemLink(i)
-			-- If this is a deathweed vendor, we'll assume he's selling poison.
-			if link and strfind(link, "Hitem:5173:") then
-				HemlockFrame:Show()
-				Hemlock:BAG_UPDATE()
-				-- This is a poison vendor, so the vendor run belongs here. Wait a moment first:
-				-- merchant prices are only readable once the item data has loaded.
-				if not self.vendorRunArmed then
-					self.vendorRunArmed = true
-					C_Timer.After(0.5, function() Hemlock:StartVendorRun() end)
-				end
-				-- Update initial inventory
-				for reagent = 1, GetMerchantNumItems() do
-					local id = GetMerchantItemID(reagent)
-					local item = Item:CreateFromItemID(id)
-					item:ContinueOnItemLoad(function()
-						local reagentName = GetMerchantItemInfo(reagent)
-						self.buyTable.InitialInventory[reagentName] = GetItemCount(reagentName)
-					end)
-				end
-				return
-			elseif not link then
-				haveNils = true
+	if visit.poison and visit.buttons and not visit.armed then
+		visit.armed = true
+		C_Timer.After(0.5, function()
+			if self.visit == visit and self.enabled and MerchantFrame:IsVisible() then
+				self:StartVendorRun()
 			end
 		end)
 	end
-	-- We are not supposed to see this anymore since we are using ContinueOnItemLoad
-	if haveNils then
-		self:Print(self:L("cached_data_warning"))
+	visit.done = visit.armed and not visit.pendingBuy
+end
+
+function Hemlock:MERCHANT_UPDATE()
+	local visit = self.visit
+	if not visit or visit.done or visit.pending then return end
+	visit.pending = true
+	C_Timer.After(0.05, function()
+		visit.pending = false
+		scanVendor(self, visit)
+	end)
+end
+
+function Hemlock:MERCHANT_SHOW()
+	if self.visit then self:MERCHANT_UPDATE(); return end
+	HemlockFrame:Hide()
+	if not self.enabled or select(2, UnitClass("player")) ~= "ROGUE" then return end
+	local visit = { checked = {}, waiting = {} }
+	self.visit = visit
+	self.buyTable.OnQueue = {}
+	self.buyTable.InitialInventory = {}
+	self.claimedReagents = {}
+	local delays = {0.1, 0.25, 0.5, 1, 2, 3}
+	local function retry(i)
+		if self.visit ~= visit or visit.done then return end
+		scanVendor(self, visit)
+		if delays[i] and not visit.done then
+			C_Timer.After(delays[i], function() retry(i + 1) end)
+		end
 	end
+	retry(1)
 end
 
 function Hemlock:MERCHANT_CLOSED()
-	self.vendorRunArmed = false
+	self:CloseButtonMenu(true)
+	self.visit = nil
+	HemlockFrame:Hide()
 	-- Buying needs the vendor, crafting does not, so a closed vendor ends the buy phase and
 	-- leaves a run that has got as far as crafting alone.
 	if self.vendorRun and self.vendorRun.phase == "buying" then
@@ -1223,46 +1288,23 @@ end
 
 function Hemlock:BAG_UPDATE(bag_id)
 	if HemlockFrame:IsVisible() then
-		local CurrentInventoryReagents = 0
+		
 		local OnQueueReagents = 0
 		-- Update button text
 		for k, f in pairs(self.frames) do
 			if f then
 				local itemName, _, _, _, _, _, _, _, _, invTexture = GetItemInfo(f.item_id)
 				itemName = StripPoisonRank(itemName)
-				if f.item_type == 1 then
-					Hemlock:ButtonText(f,itemName,f.item_type)
-				elseif f.item_type == 2 then
+				if itemName then
 					Hemlock:ButtonText(f,itemName,f.item_type)
 				end
 			end
 		end
-		-- Update CurrentInventory
-		for reagent = 1, GetMerchantNumItems() do
-			local id = GetMerchantItemID(reagent)
-			local item = Item:CreateFromItemID(id)
-			item:ContinueOnItemLoad(function()
-				local reagentName = GetMerchantItemInfo(reagent)
-				self.buyTable.CurrentInventory[reagentName] = GetItemCount(reagentName)
-				CurrentInventoryReagents = CurrentInventoryReagents + 1
-			end)
-		end
-		-- Enable frame based on inventory status
-		for reagentNameOnQueue, reagentValueOnQueue in pairs(self.buyTable.OnQueue) do
-			for reagentNameCurrentInventory, reagentValueCurrentInventory in pairs(self.buyTable.CurrentInventory) do
-				if reagentNameOnQueue == reagentNameCurrentInventory then
-					-- Hemlock:Print("|cff7777ffChecking queue item:|r",reagentNameCurrentInventory)
-					-- Hemlock:Print("In Queue:", reagentValueOnQueue)
-					-- Hemlock:Print("Initial inventory:", self.buyTable.InitialInventory[reagentNameCurrentInventory])
-					local newReagents = reagentValueCurrentInventory - self.buyTable.InitialInventory[reagentNameCurrentInventory]
-					-- Hemlock:Print("New Reagents:",newReagents)
-					-- Hemlock:Print("Current Inventory:", reagentValueCurrentInventory)
-					if newReagents >= reagentValueOnQueue then
-						-- Hemlock:Print("|cffff7777Cleaning:|r",reagentNameOnQueue)
-						self.buyTable.OnQueue[reagentNameOnQueue] = nil
-					end
-					-- Hemlock:Print("------------------")
-				end
+		-- Both purchase paths snapshot the bag count before issuing the purchase.
+		for name, amount in pairs(self.buyTable.OnQueue) do
+			local before = self.buyTable.InitialInventory[name]
+			if before and GetItemCount(name) - before >= amount then
+				self.buyTable.OnQueue[name] = nil
 			end
 		end
 		-- Count how many reagents we have in our buy queue
@@ -1275,22 +1317,17 @@ function Hemlock:BAG_UPDATE(bag_id)
 			-- Deferred by a frame so this handler finishes first - crafting opens the Poisons
 			-- window, which may well close the merchant frame the loops below still read.
 			if self.vendorRun and self.vendorRun.phase == "buying" then
-				C_Timer.After(0, function() Hemlock:FinishVendorBuy() end)
+				local run = self.vendorRun
+				C_Timer.After(0, function()
+					if self.vendorRun == run and run.phase == "buying" then self:FinishVendorBuy() end
+				end)
 			end
 			-- Hemlock:Print("|cff77ff77Enable frames|r")
 			for k, v in pairs(self.frames) do
 				v:Enable()
 				v:GetNormalTexture():SetDesaturated(false)
 			end
-			-- Hemlock:Print("|cff77ff77Update initial inventory|r")
-			for reagent = 1, GetMerchantNumItems() do
-				local id = GetMerchantItemID(reagent)
-				local item = Item:CreateFromItemID(id)
-				item:ContinueOnItemLoad(function()
-					local reagentName = GetMerchantItemInfo(reagent)
-					self.buyTable.InitialInventory[reagentName] = GetItemCount(reagentName)
-				end)
-			end
+
 		end
 	end
 end
@@ -1438,32 +1475,18 @@ function Hemlock:BuyVendorItem(pName, count, countTo)
 	if MerchantFrame:IsVisible() then
 		for i = 1, GetMerchantNumItems() do
 			local name, tex, price, qty, available, usable = GetMerchantItemInfo(i)
-			if name then
-				local itemName, itemLink, itemRarity, itemLevel, itemMinLevel, itemType, itemSubType, itemStackCount, itemEquipLoc, invTexture = GetItemInfo(GetMerchantItemLink(i))
-				if name == pName then
-					local ct = 0
-					if count == nil and countTo ~= nil and GetMerchantItemLink(i) ~= nil then
-						local pCt = GetItemCount(GetMerchantItemLink(i))
-						ct = pCt - countTo
-					elseif count then
-						ct = count
-					end
-					-- Hemlock:Print("|cff7777ffPlanned:",ct.."x"..itemLink);
-					while ct > 0 do
-						local ctam
-						if (ct > itemStackCount) then
-							ctam = itemStackCount
-							-- Hemlock:Print("|cffff7777Buying stack:",ctam.."x".. itemName)
-						else
-							ctam = ct
-							-- Hemlock:Print("|cff77ff77Last items:",ctam.."x".. itemName)
-						end
-						ct = ct - ctam
-						-- Hemlock:Print("Need to buy:",ct.."x".. itemName);
-						BuyMerchantItem(i, ctam)
-					end
-					return ct
+			if name and name == pName then
+				local key = GetMerchantItemID(i) or GetMerchantItemLink(i)
+				if not key then return false end
+				local itemStackCount = select(8, GetItemInfo(key))
+				if not itemStackCount or itemStackCount < 1 then return false end
+				local remaining = count or ((countTo or 0) - GetItemCount(key))
+				while remaining > 0 do
+					local amount = math.min(remaining, itemStackCount)
+					BuyMerchantItem(i, amount)
+					remaining = remaining - amount
 				end
+				return remaining
 			end
 		end
 	end
