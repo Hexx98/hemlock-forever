@@ -918,6 +918,15 @@ function Hemlock:InitFrames()
 	local lastFrame = nil
 	local space = -3
 	self.frameIndex = 0
+	-- MakeFrame returns nil for two completely different reasons: the item name has not come
+	-- back from the client yet, or the player has excluded that button. The fallback below
+	-- only makes sense for the second one, so count how many names actually resolved. Without
+	-- this a cold item cache looks like "everything is excluded", and Reset wipes the player's
+	-- exclusion list and calls straight back in here. At login the cache is routinely cold,
+	-- which is why InitializeDB waits on ContinueOnItemLoad rather than calling GetItemInfo.
+	local named = 0
+	for _, v in ipairs(poisonIDs) do if GetItemInfo(v) then named = named + 1 end end
+	for _, v in ipairs(reagentIDs) do if GetItemInfo(v) then named = named + 1 end end
 	for k,v in pairs(poisonIDs) do
 		local lf = Hemlock:MakeFrame(v, space, lastFrame, 1)
 		if lf then lastFrame = lf end
@@ -928,7 +937,9 @@ function Hemlock:InitFrames()
 	end
 	if lastFrame then
 		HemlockFrame:SetHeight((lastFrame:GetHeight() + math.abs(space)) * self.frameIndex + math.abs(space))
-	else
+	elseif named > 0 then
+		-- Every button the client could name is excluded. That is the case this was written
+		-- for: put them back rather than leaving an empty frame next to the vendor.
 		Hemlock:Reset()
 	end
 end
@@ -984,9 +995,17 @@ function Hemlock:OnDisable()
 end
 
 function Hemlock:Reset()
+	-- InitFrames can call this, and this calls InitFrames, so the pair can bounce. Clearing
+	-- dontUse normally lets the next pass build a frame and stop, but it cannot when no item
+	-- name has resolved - so hold the door shut rather than relying on that. pcall so an error
+	-- inside InitFrames cannot leave the flag latched and Reset dead for the session.
+	if self.resetting then return end
+	self.resetting = true
 	self.db.profile.dontUse = {}
-	self:InitFrames()
+	local ok, err = pcall(self.InitFrames, self)
+	self.resetting = nil
 	self:Print(self:L("cmd_reset_message"))
+	if not ok then geterrorhandler()(err) end
 end
 
 function Hemlock:PrintMessage(text,arg)
