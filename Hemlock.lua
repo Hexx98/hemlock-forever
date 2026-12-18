@@ -965,9 +965,12 @@ function Hemlock:InitFrames()
 	-- this a cold item cache looks like "everything is excluded", and Reset wipes the player's
 	-- exclusion list and calls straight back in here. At login the cache is routinely cold,
 	-- which is why InitializeDB waits on ContinueOnItemLoad rather than calling GetItemInfo.
-	local named = 0
-	for _, v in ipairs(poisonIDs) do if GetItemInfo(v) then named = named + 1 end end
-	for _, v in ipairs(reagentIDs) do if GetItemInfo(v) then named = named + 1 end end
+	local named, pending = 0, 0
+	local function tally(id)
+		if GetItemInfo(id) then named = named + 1 else pending = pending + 1 end
+	end
+	for _, v in ipairs(poisonIDs) do tally(v) end
+	for _, v in ipairs(reagentIDs) do tally(v) end
 	for k,v in pairs(poisonIDs) do
 		local lf = Hemlock:MakeFrame(v, space, lastFrame, 1)
 		if lf then lastFrame = lf end
@@ -978,20 +981,25 @@ function Hemlock:InitFrames()
 	end
 	if lastFrame then
 		HemlockFrame:SetHeight((lastFrame:GetHeight() + math.abs(space)) * self.frameIndex + math.abs(space))
-		self.frameRetries = nil
 	elseif named > 0 then
 		-- Every button the client could name is excluded. That is the case this was written
 		-- for: put them back rather than leaving an empty frame next to the vendor.
 		Hemlock:Reset()
-	elseif (self.frameRetries or 0) < 20 then
-		-- No name came back at all, so there is nothing to build and nothing to put back.
-		-- MERCHANT_SHOW sets self.inited whatever happens in here, so simply returning would
-		-- leave the vendor bare for the rest of the session - the old code at least thrashed
-		-- its way to a retry. InitializeDB has already asked the client for all of these
-		-- items, so look again shortly. Bounded, so an item the client never resolves cannot
-		-- spin for the whole session.
+	end
+	-- Come back for the names that have not arrived yet. MERCHANT_SHOW sets self.inited
+	-- whatever happens in here, so one pass is all the vendor ever gets: whatever was missing
+	-- stays missing for the session. Reloading at a vendor routinely means the only item the
+	-- client can name straight away is Flash Powder, the one already in the player's bags -
+	-- hence a vendor with a single button on it. ContinueOnItemLoad is no help here either:
+	-- on this client it fires with GetItemInfo still returning nil, which is what used to
+	-- throw "table index is nil" out of InitializeDB. Bounded, so items the client never
+	-- resolves cost ten seconds rather than the whole session, and MakeFrame reuses its
+	-- frames by global name, so a repeated pass rebuilds nothing.
+	if pending > 0 and (self.frameRetries or 0) < 40 then
 		self.frameRetries = (self.frameRetries or 0) + 1
-		C_Timer.After(0.1, function() Hemlock:InitFrames() end)
+		C_Timer.After(0.25, function() Hemlock:InitFrames() end)
+	else
+		self.frameRetries = nil
 	end
 end
 
