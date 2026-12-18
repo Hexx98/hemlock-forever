@@ -978,10 +978,20 @@ function Hemlock:InitFrames()
 	end
 	if lastFrame then
 		HemlockFrame:SetHeight((lastFrame:GetHeight() + math.abs(space)) * self.frameIndex + math.abs(space))
+		self.frameRetries = nil
 	elseif named > 0 then
 		-- Every button the client could name is excluded. That is the case this was written
 		-- for: put them back rather than leaving an empty frame next to the vendor.
 		Hemlock:Reset()
+	elseif (self.frameRetries or 0) < 20 then
+		-- No name came back at all, so there is nothing to build and nothing to put back.
+		-- MERCHANT_SHOW sets self.inited whatever happens in here, so simply returning would
+		-- leave the vendor bare for the rest of the session - the old code at least thrashed
+		-- its way to a retry. InitializeDB has already asked the client for all of these
+		-- items, so look again shortly. Bounded, so an item the client never resolves cannot
+		-- spin for the whole session.
+		self.frameRetries = (self.frameRetries or 0) + 1
+		C_Timer.After(0.1, function() Hemlock:InitFrames() end)
 	end
 end
 
