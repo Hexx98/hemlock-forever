@@ -653,6 +653,14 @@ function Hemlock:AskNextCraftBody()
 				local rankName = self:GetMaxPoisonRank(entry.name) or entry.name
 				vr.pending = { name = entry.name, rank = rankName, recipe = recipe,
 				               toMake = toMake, before = have }
+				-- A reagentless recipe is one the game will clamp to a single item however
+				-- many are asked for, so this poison is going to cost toMake clicks no
+				-- matter what. Put them on the button instead of on a dialog per craft.
+				if #recipe.reagents == 0 and self:ArmCraftButton(rankName, toMake) then
+					self:VRLog("AskNext[%d]: armed the button for %dx %s", vr.index, toMake,
+						tostring(rankName))
+					return
+				end
 				self:VRLog("AskNext[%d]: asking to craft %dx %s", vr.index, toMake, tostring(rankName))
 				-- A popup that opens while you are looking at the vendor's wares is easy to
 				-- miss, and the run waits on it, so make a noise about it.
@@ -759,9 +767,15 @@ function Hemlock:WaitForCraftBody()
 		-- under the threshold is what had a run ending at 19 of 20 every time.
 		local entry = vr.plan and vr.plan[vr.index or 0]
 		if entry and made < (c.expected or 1) then
-			entry.attempts = (entry.attempts or 0) + 1
-			-- Bounded. A third go is already suspicious, and every ask costs a click.
-			vr.retry = entry.attempts < 3
+			-- Only a craft that made NOTHING counts against the budget. A craft that made
+			-- something and stopped short has advanced the run, and asking again is how it
+			-- finishes - which matters most with Reagent Economy, where the game clamps
+			-- every craft to one item so EVERY ask comes up short by design. Counting those
+			-- as failures abandoned the poison after three of them. This still terminates:
+			-- each success raises what the bags hold, so the amount asked for shrinks.
+			if made == 0 then entry.attempts = (entry.attempts or 0) + 1 end
+			-- Bounded against a craft that keeps making nothing at all.
+			vr.retry = made > 0 or (entry.attempts or 0) < 3
 			self:VRLog("  short on %s: made %s of %s, attempt %s, retry=%s", tostring(c.name),
 				tostring(made), tostring(c.expected), tostring(entry.attempts), tostring(vr.retry))
 		end
@@ -778,6 +792,7 @@ function Hemlock:ReportVendorRun()
 	self:VRLog("ReportVendorRun: phase=%s spent=%s made=%d missing=%d",
 		tostring(vr.phase), tostring(vr.spent), #(vr.made or {}), #(vr.missing or {}))
 	self.vendorRun = nil
+	pcall(self.DisarmCraftButton, self)
 	if vr.drainTimer then self:CancelTimer(vr.drainTimer, true) end
 	if vr.craftGuard then self:CancelTimer(vr.craftGuard, true) end
 	if vr.windowTimer then self:CancelTimer(vr.windowTimer, true) end

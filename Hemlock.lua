@@ -1582,6 +1582,14 @@ local function PlaceCraftButton(b)
 	end
 end
 
+-- Sized to its own label: it sits in a row of Blizzard's buttons, where a fixed width
+-- either crowds them or leaves a gap. Re-run on every relabel, since the armed label
+-- carries a poison name and a count and is much wider than the resting one.
+local function SizeCraftButton(b)
+	local textWidth = (b.GetTextWidth and b:GetTextWidth()) or 90
+	b:SetSize(math.max(100, textWidth + 28), 22)
+end
+
 local function BuildCraftButton()
 	if craftButton then return craftButton end
 	if not ProfessionsFrame then return nil end
@@ -1589,21 +1597,34 @@ local function BuildCraftButton()
 		"UIPanelButtonTemplate")
 	if not ok or not b then return nil end
 	b:SetText(Hemlock:L("freecraft_button"))
-	-- Sized to its own label: it sits in a row of Blizzard's buttons, where a fixed width
-	-- either crowds them or leaves a gap.
-	local textWidth = (b.GetTextWidth and b:GetTextWidth()) or 90
-	b:SetSize(math.max(100, textWidth + 28), 22)
+	SizeCraftButton(b)
 	b:SetScript("OnClick", function()
-		-- The click is the hardware event crafting needs, so this goes straight through -
-		-- no popup, no OpenTradeSkill, nothing protected.
-		Hemlock:StartCraftOnly()
+		-- Armed means a run has a craft lined up and is waiting for a hardware event. This
+		-- click IS that event, so it goes straight to the craft - the popup the non-free
+		-- path uses exists only to harvest a click, and this button already is one.
+		if Hemlock.craftArmed and Hemlock.vendorRun and Hemlock.vendorRun.pending then
+			Hemlock:DoPendingCraft()
+			Hemlock:SetCraftButtonBusy()
+		elseif Hemlock.vendorRun then
+			-- A run is going and is not waiting on a click, so it is mid-cast. Starting a
+			-- second run over the top of it would cut the first one's craft short.
+			return
+		else
+			Hemlock:StartCraftOnly()
+		end
 	end)
 	b:SetScript("OnEnter", function(self2)
-		local lines = Hemlock:PoisonShortfall()
 		GameTooltip:SetOwner(self2, "ANCHOR_RIGHT")
 		GameTooltip:AddLine(Hemlock:L("freecraft_button"))
-		for _, line in ipairs(lines) do GameTooltip:AddLine(line, 1, 1, 1) end
-		GameTooltip:AddLine(Hemlock:L("freecraft_tooltip"), 0.6, 0.6, 0.6, true)
+		if Hemlock.craftArmed then
+			GameTooltip:AddLine(Hemlock.craftArmed, 1, 1, 1)
+			GameTooltip:AddLine(Hemlock:L("freecraft_armed_tooltip"), 0.6, 0.6, 0.6, true)
+		else
+			for _, line in ipairs(Hemlock:PoisonShortfall()) do
+				GameTooltip:AddLine(line, 1, 1, 1)
+			end
+			GameTooltip:AddLine(Hemlock:L("freecraft_tooltip"), 0.6, 0.6, 0.6, true)
+		end
 		GameTooltip:Show()
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1611,7 +1632,53 @@ local function BuildCraftButton()
 	return b
 end
 
+-- Put the next craft on the button itself instead of in a dialog. The game clamps every
+-- free craft to one item (measured in game on 2026-12-22: asked=19 made=1), so a batch is
+-- impossible and the player must supply one hardware event per poison either way. A dialog
+-- costs a mouse trip and a focus change for each of those; the same button, relabelled with
+-- what is left, costs a click in a spot that never moves.
+--
+-- Returns false if there is nowhere visible to put it, which sends the caller back to the
+-- popup rather than leaving a run waiting on a click nobody can make.
+function Hemlock:ArmCraftButton(name, remaining)
+	if not (ProfessionsFrame and ProfessionsFrame.IsShown and ProfessionsFrame:IsShown()) then
+		return false
+	end
+	local b = BuildCraftButton()
+	if not b then return false end
+	self.craftArmed = self:L("freecraft_armed", tostring(name), tostring(remaining))
+	b:SetText(self.craftArmed)
+	SizeCraftButton(b)
+	b:Enable()
+	PlaceCraftButton(b)
+	b:Show()
+	-- Refresh the count under a cursor that is already resting on the button.
+	pcall(function() if GameTooltip:IsOwned(b) then b:GetScript("OnEnter")(b) end end)
+	return true
+end
+
+-- Between the click and the end of the cast there is nothing to click for, and a second
+-- CraftRecipe mid-cast would cut the first one short.
+function Hemlock:SetCraftButtonBusy()
+	self.craftArmed = nil
+	if not craftButton then return end
+	craftButton:SetText(self:L("freecraft_busy"))
+	SizeCraftButton(craftButton)
+	craftButton:Disable()
+end
+
+function Hemlock:DisarmCraftButton()
+	self.craftArmed = nil
+	if not craftButton then return end
+	craftButton:SetText(self:L("freecraft_button"))
+	SizeCraftButton(craftButton)
+	craftButton:Enable()
+end
+
 function Hemlock:UpdateCraftButton()
+	-- A run owns the button while it is armed or casting: relabelling it back to its resting
+	-- text here would lose the count, and hiding it would strand the run.
+	if self.craftArmed or (self.vendorRun and self.vendorRun.phase == "crafting") then return end
 	local _, total = self:PoisonShortfall()
 	if total <= 0 or not self:PoisonsAreFree() then
 		if craftButton then craftButton:Hide() end
@@ -1629,6 +1696,13 @@ function Hemlock:HookPoisonsWindow()
 	self.poisonsHooked = true
 	ProfessionsFrame:HookScript("OnShow", function() Hemlock:PoisonsWindowOpened() end)
 	ProfessionsFrame:HookScript("OnHide", function()
+		-- Closing the window is the only way out of an armed run: there is no Cancel on a
+		-- button the way there was on the popup, so the run has to end with the window.
+		if Hemlock.craftArmed or (Hemlock.vendorRun and Hemlock.vendorRun.phase == "crafting") then
+			Hemlock:DisarmCraftButton()
+			Hemlock:VRLog("poisons window closed while crafting - ending the run")
+			Hemlock:ReportVendorRun()
+		end
 		if craftButton then craftButton:Hide() end
 	end)
 	if ProfessionsFrame:IsShown() then self:PoisonsWindowOpened() end
