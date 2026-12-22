@@ -670,6 +670,11 @@ function Hemlock:OnInitialize()
 	-- this the addon stays inert until a reload - which is exactly what a rogue hits the first
 	-- time they train Poisons at 20.
 	self:RegisterEvent("SPELLS_CHANGED");
+	-- Blizzard_Professions is load-on-demand, so the Poisons window does not exist yet. This
+	-- is the only way to notice the PLAYER opening it: RefreshRankCache has always run from
+	-- inside WithPoisonsWindow, so it only ever ran when Hemlock opened the window itself,
+	-- and a recipe cached before the Reagent Economy perk survived taking it.
+	self:RegisterEvent("ADDON_LOADED")
 	self.frameIndex = 0
 	self.frames = {}
 	self.buyTable = {}
@@ -1047,6 +1052,18 @@ end
 function Hemlock:OnEnable()
 	self:RegisterChatCommand("hemdebug", "DebugPoison")
 	self.enabled = true
+	-- In case the professions UI was already loaded before us, where no ADDON_LOADED is coming.
+	pcall(self.HookPoisonsWindow, self)
+end
+
+-- Arg shape differs between AceEvent versions, so look at all of them rather than guess.
+function Hemlock:ADDON_LOADED(...)
+	for i = 1, select("#", ...) do
+		if select(i, ...) == "Blizzard_Professions" then
+			pcall(self.HookPoisonsWindow, self)
+			return
+		end
+	end
 end
 
 function Hemlock:OnDisable()
@@ -1481,6 +1498,121 @@ function Hemlock:RefreshRankCache()
 		-- Poisons window is shut and the recipes cannot be read at all.
 		if self.RememberRecipe then self:RememberRecipe(poisonName, recipeID) end
 	end
+end
+
+
+--[[*** The Poisons window button ***]]--
+--
+-- Everything here is gated on poisons costing NOTHING to craft, which is what the Reagent
+-- Economy legacy perk does. That is deliberately NOT a check for the perk itself: the
+-- legacy tree is not readable from Lua, but its effect is - the recipe schematic comes back
+-- with an empty reagent list, confirmed in game on 2026-12-22. Without the perk
+-- PoisonsAreFree() is never true, the button is never even created, and a rogue without the
+-- trait sees no change whatsoever.
+
+function Hemlock:PoisonsAreFree()
+	if not (self.db and self.db.profile) then return false end
+	for name, wanted in pairs(self.db.profile.poisonRequirements or {}) do
+		if (wanted or 0) > 0 and not self.db.profile.dontUse[name] then
+			local recipe = self.RefreshRecipe and self:RefreshRecipe(name)
+			if recipe and #recipe.reagents == 0 then return true end
+		end
+	end
+	return false
+end
+
+-- Poisons below their threshold, as "19x Deadly Poison". Standalone reagents are left out:
+-- this button only makes things, and it cannot make Flash Powder.
+function Hemlock:PoisonShortfall()
+	local lines, total = {}, 0
+	if not (self.db and self.db.profile) then return lines, total end
+	for name, wanted in pairs(self.db.profile.poisonRequirements or {}) do
+		if (wanted or 0) > 0 and not self.db.profile.dontUse[name] then
+			local short = wanted - self:GetPoisonsInInventory(name)
+			if short > 0 then
+				total = total + short
+				lines[#lines + 1] = short .. "x " .. name
+			end
+		end
+	end
+	table.sort(lines)
+	return lines, total
+end
+
+local craftButton
+
+local function BuildCraftButton()
+	if craftButton then return craftButton end
+	if not ProfessionsFrame then return nil end
+	local ok, b = pcall(CreateFrame, "Button", "HemlockCraftButton", ProfessionsFrame,
+		"UIPanelButtonTemplate")
+	if not ok or not b then return nil end
+	b:SetSize(150, 22)
+	-- Anchored just BELOW the window, not inside it. Blizzard owns the inside, and a button
+	-- of ours sitting on top of one of theirs becomes a bug report about the wrong addon.
+	b:SetPoint("TOPLEFT", ProfessionsFrame, "BOTTOMLEFT", 8, -2)
+	b:SetText(Hemlock:L("freecraft_button"))
+	b:SetScript("OnClick", function()
+		-- The click is the hardware event crafting needs, so this goes straight through -
+		-- no popup, no OpenTradeSkill, nothing protected.
+		Hemlock:StartCraftOnly()
+	end)
+	b:SetScript("OnEnter", function(self2)
+		local lines = Hemlock:PoisonShortfall()
+		GameTooltip:SetOwner(self2, "ANCHOR_RIGHT")
+		GameTooltip:AddLine(Hemlock:L("freecraft_button"))
+		for _, line in ipairs(lines) do GameTooltip:AddLine(line, 1, 1, 1) end
+		GameTooltip:AddLine(Hemlock:L("freecraft_tooltip"), 0.6, 0.6, 0.6, true)
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	craftButton = b
+	return b
+end
+
+function Hemlock:UpdateCraftButton()
+	local _, total = self:PoisonShortfall()
+	if total <= 0 or not self:PoisonsAreFree() then
+		if craftButton then craftButton:Hide() end
+		return
+	end
+	local b = BuildCraftButton()
+	if b then b:Show() end
+end
+
+function Hemlock:HookPoisonsWindow()
+	if self.poisonsHooked then return end
+	if not (ProfessionsFrame and ProfessionsFrame.HookScript) then return end
+	self.poisonsHooked = true
+	ProfessionsFrame:HookScript("OnShow", function() Hemlock:PoisonsWindowOpened() end)
+	ProfessionsFrame:HookScript("OnHide", function()
+		if craftButton then craftButton:Hide() end
+	end)
+	if ProfessionsFrame:IsShown() then self:PoisonsWindowOpened() end
+end
+
+-- The window is shown before its recipes can be read, so wait for ready rather than reading
+-- nothing and concluding there is nothing to make. PoisonsWindowReady also insists on the
+-- Poisons profession, so opening any other tradeskill leaves the button hidden.
+function Hemlock:PoisonsWindowOpened()
+	if self.poisonsOpenPending then return end
+	self.poisonsOpenPending = true
+	local tries = 0
+	local function ready()
+		tries = tries + 1
+		if PoisonsWindowReady() then
+			self.poisonsOpenPending = nil
+			-- The only place a hand-opened window refreshes what Hemlock remembers.
+			pcall(self.RefreshRankCache, self)
+			pcall(self.UpdateCraftButton, self)
+		elseif tries < 30 then
+			C_Timer.After(0.2, ready)
+		else
+			self.poisonsOpenPending = nil
+			pcall(self.UpdateCraftButton, self)
+		end
+	end
+	C_Timer.After(0.1, ready)
 end
 
 -- Returns the name and recipe ID of the highest learned rank of a poison.
