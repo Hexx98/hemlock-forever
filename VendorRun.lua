@@ -277,11 +277,11 @@ StaticPopupDialogs["HEMLOCK_STARTCRAFT"] = {
 		if goNow then
 			-- Straight through. PrepareCraft opens the Poisons window from this very click,
 			-- which is the only place that works, so nothing is deferred and nothing waits.
-			Hemlock:FinishVendorBuy()
+			Hemlock:FinishVendorBuy(nil, true)
 		else
 			-- Still owed something the first poison needs. Open the window on the click all
 			-- the same, so that when the reagents land there is nothing left to wait for.
-			Hemlock:WithPoisonsWindow(function() Hemlock:VRLogWindow("startcraft: window open") end)
+			Hemlock:WithPoisonsWindow(function() Hemlock:VRLogWindow("startcraft: window open") end, true)
 			Hemlock:Print(Hemlock:L("vr_standstill"))
 		end
 	end,
@@ -291,7 +291,7 @@ StaticPopupDialogs["HEMLOCK_STARTCRAFT"] = {
 		Hemlock:VRLog("craft declined at the counter")
 		vr.craftAsk = nil
 		vr.mode = "buy" -- keep the reagents, make nothing
-		if vr.buyDone then Hemlock:FinishVendorBuy() end
+		if vr.buyDone then Hemlock:FinishVendorBuy(nil, true) end
 	end,
 	timeout = 0,
 	whileDead = 1,
@@ -370,7 +370,9 @@ function Hemlock:StartVendorRun(manual)
 	                   spent = 0, made = {}, manual = manual }
 
 	if #list == 0 then
-		self:FinishVendorBuy() -- nothing to buy; everything is already in the bags
+		-- manual, not true: a run the player started by clicking still has the click on the
+		-- stack here, but one started by the timer in MERCHANT_SHOW does not.
+		self:FinishVendorBuy(nil, manual) -- nothing to buy; everything is already in the bags
 		return
 	end
 	if total > GetMoney() then
@@ -430,7 +432,10 @@ end
 -- Called when the buy queue drains (from BAG_UPDATE), when the vendor closes, or on the
 -- timeout above. Crafting does not need the merchant, so a closed vendor is not a reason
 -- to stop here.
-function Hemlock:FinishVendorBuy(timedOut)
+-- fromClick: whether a real click or keypress is still on the stack, which decides whether
+-- the Poisons window can be opened from code at all. The drain timer and BAG_UPDATE pass
+-- nothing; the prompts at the counter pass true.
+function Hemlock:FinishVendorBuy(timedOut, fromClick)
 	local vr = self.vendorRun
 	if not vr or (vr.phase ~= "buying" and vr.phase ~= "planning") then return end
 	if vr.drainTimer then self:CancelTimer(vr.drainTimer, true); vr.drainTimer = nil end
@@ -474,7 +479,7 @@ function Hemlock:FinishVendorBuy(timedOut)
 	-- says a prompt is coming. Print, not PrintMessage: this is the warning that makes the
 	-- popup make sense. Skipped when the question at the counter already gave it.
 	if not vr.craftOK then self:Print(self:L("vr_prepping")) end
-	self:PrepareCraft()
+	self:PrepareCraft(fromClick)
 end
 
 --[[*** Crafting ***]]--
@@ -542,7 +547,7 @@ StaticPopupDialogs["HEMLOCK_OPENPOISONS"] = {
 	button2 = NO,
 	OnAccept = function()
 		-- A click, so CastSpellByName is available here even where OpenTradeSkill was not.
-		Hemlock:WithPoisonsWindow(function() Hemlock:AskNextCraft() end)
+		Hemlock:WithPoisonsWindow(function() Hemlock:AskNextCraft() end, true)
 	end,
 	OnCancel = function() Hemlock:ReportVendorRun() end,
 	timeout = 0,
@@ -552,17 +557,14 @@ StaticPopupDialogs["HEMLOCK_OPENPOISONS"] = {
 }
 
 -- Get the Poisons window open, then start asking poison by poison.
-function Hemlock:PrepareCraft()
+function Hemlock:PrepareCraft(fromClick)
 	local vr = self.vendorRun
 	if not vr then return end
 	vr.phase = "opening"
 	vr.index = 0
 	self:VRLogWindow("PrepareCraft")
-	self:WithPoisonsWindow(function() Hemlock:AskNextCraft() end)
-	-- Opened from a click the window is ready in about a tenth of a second; opened from a
-	-- timer it never becomes ready at all, however cheerfully OpenTradeSkill says otherwise.
-	-- So there is no point waiting long before asking the player for a click instead.
-	self:ScheduleTimer(function()
+	local status = self:WithPoisonsWindow(function() Hemlock:AskNextCraft() end, fromClick)
+	local function askForTheWindow()
 		local v = Hemlock.vendorRun
 		if v and v.phase == "opening" then
 			Hemlock:VRLogWindow("PrepareCraft: could not open it, asking the player")
@@ -570,7 +572,17 @@ function Hemlock:PrepareCraft()
 			pcall(PlaySound, SOUNDKIT and SOUNDKIT.READY_CHECK)
 			StaticPopup_Show("HEMLOCK_OPENPOISONS", Hemlock:L("vr_openask"))
 		end
-	end, 3)
+	end
+	if status == "noclick" then
+		-- Nothing was tried and nothing is going to become ready on its own, so ask at once
+		-- rather than making the player watch three seconds of nothing happen.
+		askForTheWindow()
+	else
+		-- Opened from a click the window is ready in about a tenth of a second, so there is
+		-- no point waiting long before asking the player for a click instead. A window that
+		-- was already open has set the phase to "asking" and the guard above sees that.
+		self:ScheduleTimer(askForTheWindow, 3)
+	end
 end
 
 function Hemlock:AskNextCraft()
@@ -812,7 +824,7 @@ function Hemlock:StartCraftOnly()
 	self:Print(self:L("vr_start", table.concat(intents, ", ")))
 	self.vendorRun = { phase = "readytocraft", mode = "make", plan = plan, missing = {},
 	                   spent = 0, made = {}, manual = true }
-	self:PrepareCraft()
+	self:PrepareCraft(true) -- /hemlock craft, so the keypress is still on the stack
 end
 
 

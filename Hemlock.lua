@@ -852,7 +852,7 @@ function Hemlock:MakeFrame(itemID, space, lastFrame, frameType)
 				else
 					Hemlock:WithPoisonsWindow(function()
 						Hemlock:GetNeededPoisons(itemName, f)
-					end)
+					end, true) -- a button click
 				end
 			end
 			if (button == "RightButton") then
@@ -1405,13 +1405,22 @@ end
 
 -- Run fn with the Poisons window open and loaded, opening it first if needed.
 -- Classic used a fixed 0.1s delay; recipes here load asynchronously, so poll briefly.
-function Hemlock:WithPoisonsWindow(fn)
+function Hemlock:WithPoisonsWindow(fn, fromClick)
 	if PoisonsWindowReady() then
 		if self.VRLog then self:VRLog("WithPoisonsWindow: already open, running") end
 		pcall(self.RefreshRankCache, self)
 		local fnOk, fnErr = pcall(fn)
 		if not fnOk and self.VRLog then self:VRLog("ERROR in WithPoisonsWindow callback: %s", tostring(fnErr)) end
-		return
+		return "ready"
+	end
+	if not fromClick then
+		-- Opening it needs a real click or keypress on the stack. From a timer or an event
+		-- WoW refuses the call outright - that refusal is the ADDON_ACTION_BLOCKED line in
+		-- the player's error log - and the window never becomes ready, so trying costs 2.5
+		-- seconds of polling and an error report before the same prompt appears anyway.
+		-- Every other caller is a button, a menu item or a slash command and passes true.
+		if self.VRLog then self:VRLog("WithPoisonsWindow: no hardware event, not trying") end
+		return "noclick"
 	end
 	local ok, opened = pcall(C_TradeSkillUI.OpenTradeSkill, POISONS_PROFESSION_ID)
 	if self.VRLog then self:VRLog("WithPoisonsWindow: OpenTradeSkill ok=%s opened=%s", tostring(ok), tostring(opened)) end
@@ -1444,6 +1453,7 @@ function Hemlock:WithPoisonsWindow(fn)
 		end
 	end
 	C_Timer.After(0.1, wait)
+	return "trying"
 end
 
 -- Remember which rank a poison resolved to, so the UI can show it when the Poisons
@@ -1637,5 +1647,5 @@ end
 -- Classic Hemlock scanned tooltips to cache poison data. The modern profession API loads
 -- recipes along with the window, so "scan" now just opens the Poisons window.
 function Hemlock:ScanPoisons()
-	self:WithPoisonsWindow(function() self:Print(self:L("scan_not_needed")) end)
+	self:WithPoisonsWindow(function() self:Print(self:L("scan_not_needed")) end, true) -- /hemlock scan
 end
