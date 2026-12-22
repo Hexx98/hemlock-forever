@@ -1541,17 +1541,58 @@ end
 
 local craftButton
 
+-- Blizzard's Create cluster, to sit beside. Its path has moved around between versions of
+-- the professions UI, so try the ones that have existed rather than hardcode one, and take
+-- the LEFTMOST of them so we land outside the group instead of on top of it. Whichever
+-- matched is left in Hemlock.craftButtonAnchor, so a button in the wrong place can be
+-- diagnosed by asking rather than by guessing.
+local function CraftButtonAnchor()
+	local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+	local candidates = {
+		{ "CraftingPage.CreateAllButton", page and page.CreateAllButton },
+		{ "CraftingPage.CreateMultipleInputBox", page and page.CreateMultipleInputBox },
+		{ "CraftingPage.CreateButton", page and page.CreateButton },
+		{ "ProfessionsFrameCraftingPageCreateButton", _G and _G.ProfessionsFrameCraftingPageCreateButton },
+	}
+	local best, how
+	for _, candidate in ipairs(candidates) do
+		local frame = candidate[2]
+		if type(frame) == "table" and type(frame.GetLeft) == "function" and frame:IsShown() then
+			local left = frame:GetLeft()
+			if left and (not best or left < best:GetLeft()) then
+				best, how = frame, candidate[1]
+			end
+		end
+	end
+	return best, how or "none"
+end
+
+-- Re-run on every show: the crafting page rebuilds its buttons, and an anchor to a frame
+-- that has since been re-laid-out is how an addon button ends up floating in the middle of
+-- someone's screen.
+local function PlaceCraftButton(b)
+	local anchor, how = CraftButtonAnchor()
+	Hemlock.craftButtonAnchor = how
+	b:ClearAllPoints()
+	if anchor then
+		b:SetPoint("RIGHT", anchor, "LEFT", -6, 0)
+	else
+		-- Nothing recognisable to sit beside, so use the window's own bottom edge.
+		b:SetPoint("BOTTOMRIGHT", ProfessionsFrame, "BOTTOMRIGHT", -12, 8)
+	end
+end
+
 local function BuildCraftButton()
 	if craftButton then return craftButton end
 	if not ProfessionsFrame then return nil end
 	local ok, b = pcall(CreateFrame, "Button", "HemlockCraftButton", ProfessionsFrame,
 		"UIPanelButtonTemplate")
 	if not ok or not b then return nil end
-	b:SetSize(150, 22)
-	-- Anchored just BELOW the window, not inside it. Blizzard owns the inside, and a button
-	-- of ours sitting on top of one of theirs becomes a bug report about the wrong addon.
-	b:SetPoint("TOPLEFT", ProfessionsFrame, "BOTTOMLEFT", 8, -2)
 	b:SetText(Hemlock:L("freecraft_button"))
+	-- Sized to its own label: it sits in a row of Blizzard's buttons, where a fixed width
+	-- either crowds them or leaves a gap.
+	local textWidth = (b.GetTextWidth and b:GetTextWidth()) or 90
+	b:SetSize(math.max(100, textWidth + 28), 22)
 	b:SetScript("OnClick", function()
 		-- The click is the hardware event crafting needs, so this goes straight through -
 		-- no popup, no OpenTradeSkill, nothing protected.
@@ -1577,7 +1618,9 @@ function Hemlock:UpdateCraftButton()
 		return
 	end
 	local b = BuildCraftButton()
-	if b then b:Show() end
+	if not b then return end
+	PlaceCraftButton(b)
+	b:Show()
 end
 
 function Hemlock:HookPoisonsWindow()
