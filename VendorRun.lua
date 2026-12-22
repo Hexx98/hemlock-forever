@@ -95,8 +95,8 @@ end
 
 -- Read a poison's recipe from the Poisons window and remember it. Returns the recipe and
 -- why, if it could not: "closed" (window shut - expected at a vendor), "notlearned" (no
--- rank of it is known on this character) or "unreadable" (known, but the recipe came back
--- without reagents). Telling those apart matters: only one of them is a problem.
+-- rank of it is known on this character) or "unreadable" (known, but the schematic came
+-- back shapeless). Telling those apart matters: only one of them is a problem.
 function Hemlock:ReadRecipeLive(poisonName)
 	if not (self.db and self.db.profile) then return nil, "closed" end
 	if not PoisonsWindowReady() then return nil, "closed" end
@@ -115,7 +115,23 @@ function Hemlock:ReadRecipeLive(poisonName)
 			})
 		end
 	end
-	if #reagents == 0 then return nil, "unreadable" end
+	-- A recipe with NO reagents is a real answer, not a failed read. The Reagent Economy
+	-- legacy perk makes poisons cost nothing, and the schematic then reports zero reagent
+	-- slots - confirmed in game 2026-12-22, where /hemdebug printed "reagent slots=0" for
+	-- Deadly Poison IV while that same recipe crafted happily out of an empty bag.
+	--
+	-- Rejecting it was the bug: BuildVendorPlan fell back to the recipe cached from before
+	-- the perk, so Hemlock went shopping for reagents the game no longer wants and then
+	-- refused to craft, having divided an empty bag by the old quantities. Accepting it
+	-- also replaces that stale cache entry, which is the only thing that clears it.
+	--
+	-- Still rejected: a schematic with no reagent list at all, which is a read that gave us
+	-- nothing rather than a recipe that costs nothing. This runs behind PoisonsWindowReady,
+	-- which demands IsTradeSkillReady and the Poisons profession, so a half-loaded window
+	-- does not reach here in the first place.
+	if #reagents == 0 and type(schematic.reagentSlotSchematics) ~= "table" then
+		return nil, "unreadable"
+	end
 	local recipe = {
 		id = recipeID,
 		makes = math.max(schematic.quantityMin or 1, 1),
