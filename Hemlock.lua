@@ -1049,8 +1049,44 @@ function Hemlock:DebugPoison(input)
 	end
 end
 
+-- /hembutton: why the Poisons-window button is, or is not, there. The normal path calls
+-- UpdateCraftButton inside a pcall, so an error in it leaves no trace at all - here it is
+-- deliberately NOT guarded, because a raised error is the answer we are after.
+function Hemlock:DebugCraftButton()
+	local function out(...) print("|cff55ff55Hemlock button:|r", ...) end
+	local lines, total = self:PoisonShortfall()
+	out("free=" .. tostring(self:PoisonsAreFree()) .. " shortfall=" .. tostring(total)
+		.. " [" .. table.concat(lines, ", ") .. "]")
+	out("window exists=" .. tostring(ProfessionsFrame ~= nil)
+		.. " shown=" .. tostring(ProfessionsFrame and ProfessionsFrame:IsShown())
+		.. " hooked=" .. tostring(self.poisonsHooked)
+		.. " ready=" .. tostring(PoisonsWindowReady()))
+	local b = _G.HemlockCraftButton
+	out("button exists=" .. tostring(b ~= nil)
+		.. " shown=" .. tostring(b and b:IsShown())
+		.. " anchor=" .. tostring(self.craftButtonAnchor)
+		.. " armed=" .. tostring(self.craftArmed))
+	for name, wanted in pairs(self.db.profile.poisonRequirements or {}) do
+		if (wanted or 0) > 0 and not self.db.profile.dontUse[name] then
+			local recipe = self.RefreshRecipe and self:RefreshRecipe(name)
+			out("  " .. name .. ": wanted=" .. tostring(wanted)
+				.. " have=" .. tostring(self:GetPoisonsInInventory(name))
+				.. " recipe=" .. (recipe and (#recipe.reagents .. " reagents") or "UNREADABLE"))
+		end
+	end
+	self:UpdateCraftButton()
+	b = _G.HemlockCraftButton
+	out("UpdateCraftButton ran clean. button shown=" .. tostring(b and b:IsShown()))
+	if b and b:IsShown() then
+		out(("  at x=%s y=%s size=%sx%s text=[%s]"):format(tostring(b:GetLeft()),
+			tostring(b:GetBottom()), tostring(b:GetWidth()), tostring(b:GetHeight()),
+			tostring(b:GetText())))
+	end
+end
+
 function Hemlock:OnEnable()
 	self:RegisterChatCommand("hemdebug", "DebugPoison")
+	self:RegisterChatCommand("hembutton", "DebugCraftButton")
 	self.enabled = true
 	-- In case the professions UI was already loaded before us, where no ADDON_LOADED is coming.
 	pcall(self.HookPoisonsWindow, self)
