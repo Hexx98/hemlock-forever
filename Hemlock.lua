@@ -1641,9 +1641,22 @@ local function PlaceCraftButton(b)
 	Hemlock.craftButtonAnchor = how
 	b:ClearAllPoints()
 	if anchor then
+		-- Live in the SAME frame as the button it sits beside, above it. Parented to
+		-- ProfessionsFrame while positioned over the crafting page, this button was drawn
+		-- underneath the page's artwork: it kept its tooltip and its click, because the
+		-- page's panel takes no mouse input, but not one pixel of it was visible. Reported
+		-- in game on 2026-12-23. A child draws above its parent, so becoming a child of the
+		-- page is the fix; the level bump covers the page's other children too.
+		local host = anchor:GetParent() or ProfessionsFrame
+		b:SetParent(host)
+		b:SetFrameStrata(host:GetFrameStrata())
+		b:SetFrameLevel(math.max(host:GetFrameLevel() or 1, anchor:GetFrameLevel() or 1) + 5)
 		b:SetPoint("RIGHT", anchor, "LEFT", -6, 0)
 	else
-		-- Nothing recognisable to sit beside, so use the window's own bottom edge.
+		-- Nothing recognisable to sit beside, so use the window's own bottom edge, which is
+		-- clear of the page and was visible there before any of this.
+		b:SetParent(ProfessionsFrame)
+		b:SetFrameLevel((ProfessionsFrame:GetFrameLevel() or 1) + 5)
 		b:SetPoint("BOTTOMRIGHT", ProfessionsFrame, "BOTTOMRIGHT", -12, 8)
 	end
 end
