@@ -83,6 +83,7 @@ HemlockLocalization = {
 		["freecraft_busy"]					= "Making...",
 		["binding_header"]					= "Hemlock Forever",
 		["binding_craft"]					= "Make poisons (Reagent Economy)",
+		["freecraft_bound"]					= "bound $S to making poisons, since it was free. Change it in Key Bindings, under Hemlock Forever.",
 		["vr_nothing"]					= "Nothing to do - everything is already at its threshold.",
 		["vr_prepping"]					= "Reagents in - opening your Poisons window. In a moment a prompt will ask about each poison, so watch for it.",
 		["option_minimap"]				= "Minimap button",

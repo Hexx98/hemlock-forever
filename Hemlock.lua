@@ -135,6 +135,8 @@ local defaults = {
 		reagentRequirements = {},
 		autoBuy = {},
 		dontUse = {},
+		-- false, so that setting it to true survives AceDB's removeDefaults at logout.
+		bindingSeeded = false,
 		options = {}
 	}
 }
@@ -1747,6 +1749,34 @@ function Hemlock:CraftKeyPressed()
 	self:CraftButtonPressed()
 end
 
+-- Give the keybinding a default the first time the button is of any use, so it works out
+-- of the box instead of waiting to be discovered in the options.
+--
+-- Deliberately conservative. Taking a key someone already uses is how an addon earns an
+-- uninstall, so this only acts when the key is bound to NOTHING, only once ever, and only
+-- here - which means only for a rogue who actually has Reagent Economy and has the Poisons
+-- window open, rather than every rogue who installs Hemlock. It also says so in chat, since
+-- a key that changes silently is worse than one that was never set.
+local DEFAULT_CRAFT_KEY = "F11"
+
+function Hemlock:SeedCraftBinding()
+	if not (self.db and self.db.profile) or self.db.profile.bindingSeeded then return end
+	self.db.profile.bindingSeeded = true
+	if type(GetBindingAction) ~= "function" or type(SetBinding) ~= "function" then return end
+	-- Already ours from an earlier character or a hand-made binding: leave it alone.
+	if GetBindingKey and GetBindingKey("HEMLOCKFOREVER_CRAFT") then return end
+	local taken = GetBindingAction(DEFAULT_CRAFT_KEY)
+	if taken and taken ~= "" then
+		self:VRLog("SeedCraftBinding: %s already does %s, leaving it", DEFAULT_CRAFT_KEY,
+			tostring(taken))
+		return
+	end
+	if not pcall(SetBinding, DEFAULT_CRAFT_KEY, "HEMLOCKFOREVER_CRAFT") then return end
+	pcall(SaveBindings, GetCurrentBindingSet and GetCurrentBindingSet() or 1)
+	self:VRLog("SeedCraftBinding: bound %s", DEFAULT_CRAFT_KEY)
+	self:Print(self:L("freecraft_bound", DEFAULT_CRAFT_KEY))
+end
+
 function Hemlock:ArmCraftButton(name, remaining)
 	if not (ProfessionsFrame and ProfessionsFrame.IsShown and ProfessionsFrame:IsShown()) then
 		return false
@@ -1795,6 +1825,7 @@ function Hemlock:UpdateCraftButton()
 	if not b then return end
 	PlaceCraftButton(b)
 	b:Show()
+	pcall(self.SeedCraftBinding, self)
 end
 
 function Hemlock:HookPoisonsWindow()
