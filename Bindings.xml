@@ -1,9 +1,12 @@
 <Bindings>
-	<!-- Stands in for clicking the Poisons-window button. Crafting needs a hardware event
-	     and a keypress is one, so a bound key is worth exactly as much as a click - and it
-	     is the only way a REPEAT can ever be real input rather than forged input, since the
-	     key is genuinely still held down. -->
-	<Binding name="HEMLOCKFOREVER_CRAFT" category="ADDONS" header="HEMLOCKFOREVER">
+	<!-- NOT listed in the .toc: the client loads this exact filename by itself, and a TOC
+	     entry loads it as an ordinary XML, where <Bindings> is not a valid root element.
+	     header and category are looked up as BINDING_HEADER_<value>, set in localization.lua.
+
+	     Crafting needs a hardware event and a keypress is one, so a bound key is worth
+	     exactly as much as a click - and it is the only route by which a REPEAT can be real
+	     input rather than forged input, because the key is genuinely still held down. -->
+	<Binding name="HEMLOCKFOREVER_CRAFT" header="HEMLOCKFOREVER" category="HEMLOCKFOREVER">
 		if Hemlock and Hemlock.CraftKeyPressed then Hemlock:CraftKeyPressed() end
 	</Binding>
 </Bindings>

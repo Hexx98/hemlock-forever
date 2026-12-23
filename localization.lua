@@ -324,3 +324,9 @@ HemlockLocalization = {
 		["popup_checkBoxText"]	= "Hide"
 	},
 }
+
+-- Read by the Key Bindings panel, which looks up BINDING_HEADER_<header> and
+-- BINDING_NAME_<name> from Bindings.xml. Set at file scope, not from OnInitialize: this is
+-- the form Poisoner uses and it is proven to appear on this client.
+BINDING_HEADER_HEMLOCKFOREVER = "Hemlock Forever"
+BINDING_NAME_HEMLOCKFOREVER_CRAFT = "Make poisons (Reagent Economy)"

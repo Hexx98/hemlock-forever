@@ -658,7 +658,8 @@ function Hemlock:OnInitialize()
 	self.db = LibStub("AceDB-3.0"):New("HemlockDBPC", defaults, true)
 	self:InitializeDB()
 	self:Register()
-	-- Read by the Key Bindings panel when it is opened, so setting them here is early enough.
+	-- localization.lua already set these at file scope, in English, so the panel has them
+	-- whenever it opens. This only upgrades them to the player's locale.
 	BINDING_HEADER_HEMLOCKFOREVER = self:L("binding_header")
 	BINDING_NAME_HEMLOCKFOREVER_CRAFT = self:L("binding_craft")
 	if pcall(self.ConfirmationPopupCheckbox, self) and confirmationCheckBoxFrame then
