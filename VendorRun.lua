@@ -579,6 +579,14 @@ function Hemlock:PrepareCraft(fromClick)
 	vr.phase = "opening"
 	vr.index = 0
 	self:VRLogWindow("PrepareCraft")
+	-- A click that STARTS a run is a hardware event going spare. The planning, the window
+	-- check and the arming all happen inside it and then it is gone, so the player had to
+	-- click once to start and again to craft the first poison - which reads as the button
+	-- needing a double click, and is exactly what it looked like in game on 2026-12-23.
+	-- Only set when the window is ALREADY ready: that is the case where the callback below
+	-- runs synchronously, still inside this event. Anything that has to wait for the window
+	-- to open has lost the event by the time it arms, and must ask for a fresh click.
+	vr.fromClick = (fromClick and PoisonsWindowReady()) and true or nil
 	local status = self:WithPoisonsWindow(function() Hemlock:AskNextCraft() end, fromClick)
 	local function askForTheWindow()
 		local v = Hemlock.vendorRun
@@ -653,12 +661,21 @@ function Hemlock:AskNextCraftBody()
 				local rankName = self:GetMaxPoisonRank(entry.name) or entry.name
 				vr.pending = { name = entry.name, rank = rankName, recipe = recipe,
 				               toMake = toMake, before = have }
+				-- One shot, whichever branch below is taken, so a click cannot be banked and
+				-- spent later when it is long dead.
+				local spendClick = vr.fromClick
+				vr.fromClick = nil
 				-- A reagentless recipe is one the game will clamp to a single item however
 				-- many are asked for, so this poison is going to cost toMake clicks no
 				-- matter what. Put them on the button instead of on a dialog per craft.
 				if #recipe.reagents == 0 and self:ArmCraftButton(rankName, toMake) then
 					self:VRLog("AskNext[%d]: armed the button for %dx %s", vr.index, toMake,
 						tostring(rankName))
+					if spendClick then
+						self:VRLog("AskNext[%d]: spending the starting click on it", vr.index)
+						self:DoPendingCraft()
+						self:SetCraftButtonBusy()
+					end
 					return
 				end
 				self:VRLog("AskNext[%d]: asking to craft %dx %s", vr.index, toMake, tostring(rankName))
