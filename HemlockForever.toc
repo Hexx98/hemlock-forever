@@ -25,4 +25,5 @@ Libs\AceDB-3.0\AceDB-3.0.lua
 Libs\AceDBOptions-3.0\AceDBOptions-3.0.lua
 Libs\LibDropdown-1.0\LibDropdown-1.0\LibDropdown-1.0.lua
 
+Bindings.xml
 Hemlock.xml

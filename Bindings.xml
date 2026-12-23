@@ -1,0 +1,9 @@
+<Bindings>
+	<!-- Stands in for clicking the Poisons-window button. Crafting needs a hardware event
+	     and a keypress is one, so a bound key is worth exactly as much as a click - and it
+	     is the only way a REPEAT can ever be real input rather than forged input, since the
+	     key is genuinely still held down. -->
+	<Binding name="HEMLOCKFOREVER_CRAFT" category="ADDONS" header="HEMLOCKFOREVER">
+		if Hemlock and Hemlock.CraftKeyPressed then Hemlock:CraftKeyPressed() end
+	</Binding>
+</Bindings>

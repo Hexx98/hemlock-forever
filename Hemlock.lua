@@ -658,6 +658,9 @@ function Hemlock:OnInitialize()
 	self.db = LibStub("AceDB-3.0"):New("HemlockDBPC", defaults, true)
 	self:InitializeDB()
 	self:Register()
+	-- Read by the Key Bindings panel when it is opened, so setting them here is early enough.
+	BINDING_HEADER_HEMLOCKFOREVER = self:L("binding_header")
+	BINDING_NAME_HEMLOCKFOREVER_CRAFT = self:L("binding_craft")
 	if pcall(self.ConfirmationPopupCheckbox, self) and confirmationCheckBoxFrame then
 		confirmationCheckBoxFrame:Hide()
 	end
@@ -1677,21 +1680,7 @@ local function BuildCraftButton()
 	if not ok or not b then return nil end
 	b:SetText(Hemlock:L("freecraft_button"))
 	SizeCraftButton(b)
-	b:SetScript("OnClick", function()
-		-- Armed means a run has a craft lined up and is waiting for a hardware event. This
-		-- click IS that event, so it goes straight to the craft - the popup the non-free
-		-- path uses exists only to harvest a click, and this button already is one.
-		if Hemlock.craftArmed and Hemlock.vendorRun and Hemlock.vendorRun.pending then
-			Hemlock:DoPendingCraft()
-			Hemlock:SetCraftButtonBusy()
-		elseif Hemlock.vendorRun then
-			-- A run is going and is not waiting on a click, so it is mid-cast. Starting a
-			-- second run over the top of it would cut the first one's craft short.
-			return
-		else
-			Hemlock:StartCraftOnly()
-		end
-	end)
+	b:SetScript("OnClick", function() Hemlock:CraftButtonPressed() end)
 	b:SetScript("OnEnter", function(self2)
 		GameTooltip:SetOwner(self2, "ANCHOR_RIGHT")
 		GameTooltip:AddLine(Hemlock:L("freecraft_button"))
@@ -1719,6 +1708,33 @@ end
 --
 -- Returns false if there is nowhere visible to put it, which sends the caller back to the
 -- popup rather than leaving a run waiting on a click nobody can make.
+-- The one place a press on the craft button is handled, whether it arrived as a mouse
+-- click or through the keybinding. Both are hardware events, which is all crafting cares
+-- about. Armed means a run has a craft lined up and is waiting for one; the popup the
+-- non-free path uses exists only to harvest a press, and this button already is one.
+function Hemlock:CraftButtonPressed()
+	if self.craftArmed and self.vendorRun and self.vendorRun.pending then
+		self:DoPendingCraft()
+		self:SetCraftButtonBusy()
+	elseif self.vendorRun then
+		-- A run is going and is not waiting on a press, so it is mid-cast. Starting a second
+		-- run over the top of it would cut the first one's craft short.
+		return
+	else
+		self:StartCraftOnly()
+	end
+end
+
+-- The binding stands in for clicking the button, so it does nothing when there is no button
+-- to click. That also means a HELD key is harmless: the button is disabled for the length of
+-- the cast, so the repeats that land during it are dropped, and the first one to arrive
+-- after it re-arms makes the next poison.
+function Hemlock:CraftKeyPressed()
+	local b = _G.HemlockCraftButton
+	if not (b and b:IsShown() and b:IsEnabled()) then return end
+	self:CraftButtonPressed()
+end
+
 function Hemlock:ArmCraftButton(name, remaining)
 	if not (ProfessionsFrame and ProfessionsFrame.IsShown and ProfessionsFrame:IsShown()) then
 		return false
