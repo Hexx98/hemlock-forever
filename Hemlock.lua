@@ -1053,7 +1053,16 @@ end
 -- UpdateCraftButton inside a pcall, so an error in it leaves no trace at all - here it is
 -- deliberately NOT guarded, because a raised error is the answer we are after.
 function Hemlock:DebugCraftButton()
-	local function out(...) print("|cff55ff55Hemlock button:|r", ...) end
+	-- Printed AND written to the saved trace, because the chat window cannot be copied out
+	-- of. /hembutton then /reload leaves the whole report on disk, where it can be read
+	-- verbatim instead of transcribed from a screenshot.
+	local function out(...)
+		print("|cff55ff55Hemlock button:|r", ...)
+		local bits = {}
+		for i = 1, select("#", ...) do bits[#bits + 1] = tostring((select(i, ...))) end
+		self:VRLog("hembutton: %s", table.concat(bits, " "))
+	end
+	self:VRLog("=== /hembutton ===")
 	local lines, total = self:PoisonShortfall()
 	out("free=" .. tostring(self:PoisonsAreFree()) .. " shortfall=" .. tostring(total)
 		.. " [" .. table.concat(lines, ", ") .. "]")
@@ -1074,13 +1083,34 @@ function Hemlock:DebugCraftButton()
 				.. " recipe=" .. (recipe and (#recipe.reagents .. " reagents") or "UNREADABLE"))
 		end
 	end
-	self:UpdateCraftButton()
+	-- Guarded only so the error text reaches the trace too; an unguarded throw would take
+	-- the report down with it and leave the reason in BugGrabber instead of here.
+	local ok, err = pcall(self.UpdateCraftButton, self)
 	b = _G.HemlockCraftButton
-	out("UpdateCraftButton ran clean. button shown=" .. tostring(b and b:IsShown()))
-	if b and b:IsShown() then
+	out("UpdateCraftButton ok=" .. tostring(ok) .. " err=" .. tostring(err)
+		.. " button shown=" .. tostring(b and b:IsShown()))
+	if b then
+		-- A button can be created, shown, and still invisible: same parent as the crafting
+		-- page but a lower frame level means the page draws straight over the top of it.
+		-- These are the numbers that tell that apart from a button in the wrong place.
+		local parent = b:GetParent()
+		out(("  parent=%s strata=%s level=%s visible=%s"):format(
+			tostring(parent and parent:GetName()), tostring(b:GetFrameStrata()),
+			tostring(b:GetFrameLevel()), tostring(b:IsVisible())))
 		out(("  at x=%s y=%s size=%sx%s text=[%s]"):format(tostring(b:GetLeft()),
 			tostring(b:GetBottom()), tostring(b:GetWidth()), tostring(b:GetHeight()),
 			tostring(b:GetText())))
+		local anchor = ProfessionsFrame and ProfessionsFrame.CraftingPage
+		if anchor then
+			out(("  craftingpage strata=%s level=%s shown=%s left=%s"):format(
+				tostring(anchor:GetFrameStrata()), tostring(anchor:GetFrameLevel()),
+				tostring(anchor:IsShown()), tostring(anchor:GetLeft())))
+		end
+		local createBtn = anchor and anchor.CreateButton
+		if createBtn then
+			out(("  CreateButton shown=%s left=%s level=%s"):format(tostring(createBtn:IsShown()),
+				tostring(createBtn:GetLeft()), tostring(createBtn:GetFrameLevel())))
+		end
 	end
 end
 
