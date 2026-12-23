@@ -1732,6 +1732,17 @@ end
 -- after it re-arms makes the next poison.
 function Hemlock:CraftKeyPressed()
 	local b = _G.HemlockCraftButton
+	-- Throttled, because a HELD key arrives as a stream and an unthrottled line per repeat
+	-- would push the rest of the run out of a bounded trace - destroying the evidence we
+	-- are collecting it for. Also the proof of whether auto-repeat reaches a binding: more
+	-- than one line per press means it does.
+	local now = GetTime()
+	if (now - (self.lastKeyLog or 0)) > 1 then
+		self.lastKeyLog = now
+		self:VRLog("CraftKeyPressed: button=%s shown=%s enabled=%s armed=%s run=%s",
+			tostring(b ~= nil), tostring(b and b:IsShown()), tostring(b and b:IsEnabled()),
+			tostring(self.craftArmed), tostring(self.vendorRun and self.vendorRun.phase))
+	end
 	if not (b and b:IsShown() and b:IsEnabled()) then return end
 	self:CraftButtonPressed()
 end
