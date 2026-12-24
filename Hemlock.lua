@@ -57,6 +57,17 @@ local function PoisonsWindowReady()
 	return (readyOk and ready) and true or false
 end
 
+-- Positively some OTHER tradeskill, which is not the same thing as "Poisons but not loaded
+-- yet". The window names its profession the moment it changes, well before the recipe list
+-- can be read, so this tells a Blacksmithing window from a Poisons window still filling in -
+-- a distinction that matters, because tearing a run down on a merely not-ready window would
+-- kill every run Hemlock starts for itself.
+local function OtherProfessionOpen()
+	local ok, info = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
+	if not ok or type(info) ~= "table" or not info.professionID then return false end
+	return info.professionID ~= POISONS_PROFESSION_ID
+end
+
 -- Open the Blizzard-panel version of the options. The id has to be the NUMBER Blizzard
 -- assigned the category (see the note in Options.lua); passing the addon name here is
 -- what used to make this command throw. Both calls are pcall'd because a slash command
@@ -681,6 +692,16 @@ function Hemlock:OnInitialize()
 	-- inside WithPoisonsWindow, so it only ever ran when Hemlock opened the window itself,
 	-- and a recipe cached before the Reagent Economy perk survived taking it.
 	self:RegisterEvent("ADDON_LOADED")
+	-- Switching profession inside the open window neither shows nor hides ProfessionsFrame, so
+	-- without these the craft button stayed beside Blacksmithing's Create button, and did not
+	-- appear when you switched the other way. Each is pcall'd and the failure logged, because
+	-- the client throws on an event name it does not know and these two only matter where
+	-- they exist.
+	for _, tradeSkillEvent in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_DATA_SOURCE_CHANGED" }) do
+		if not pcall(self.RegisterEvent, self, tradeSkillEvent) then
+			self:VRLog("could not register %s", tradeSkillEvent)
+		end
+	end
 	self.frameIndex = 0
 	self.frames = {}
 	self.buyTable = {}
@@ -1816,6 +1837,15 @@ function Hemlock:UpdateCraftButton()
 	-- A run owns the button while it is armed or casting: relabelling it back to its resting
 	-- text here would lose the count, and hiding it would strand the run.
 	if self.craftArmed or (self.vendorRun and self.vendorRun.phase == "crafting") then return end
+	-- The one authority on whether the open window is Poisons. PoisonShortfall answers from
+	-- the bags and PoisonsAreFree from the recipe cache, and neither knows which profession
+	-- is showing, so without this the button appeared beside the Create button of every
+	-- tradeskill - reported in game on 2026-12-23. It got there through the giving-up branch
+	-- of PoisonsWindowOpened, which calls this after six seconds of never becoming ready.
+	if not PoisonsWindowReady() then
+		if craftButton then craftButton:Hide() end
+		return
+	end
 	local _, total = self:PoisonShortfall()
 	if total <= 0 or not self:PoisonsAreFree() then
 		if craftButton then craftButton:Hide() end
@@ -1827,6 +1857,14 @@ function Hemlock:UpdateCraftButton()
 	b:Show()
 	pcall(self.SeedCraftBinding, self)
 end
+
+-- Both mean "the window is now showing some tradeskill": which one it is gets decided in
+-- PoisonsWindowOpened, exactly as it is for an OnShow.
+function Hemlock:TRADE_SKILL_SHOW()
+	self:PoisonsWindowOpened()
+end
+
+Hemlock.TRADE_SKILL_DATA_SOURCE_CHANGED = Hemlock.TRADE_SKILL_SHOW
 
 function Hemlock:HookPoisonsWindow()
 	if self.poisonsHooked then return end
@@ -1850,6 +1888,19 @@ end
 -- nothing and concluding there is nothing to make. PoisonsWindowReady also insists on the
 -- Poisons profession, so opening any other tradeskill leaves the button hidden.
 function Hemlock:PoisonsWindowOpened()
+	-- Switching profession inside the open window lands here as well as opening it does, so a
+	-- button resting over Poisons has to go at once rather than when the poll below gives up,
+	-- and there is nothing to wait for on a window that is some other tradeskill.
+	if OtherProfessionOpen() then
+		if self.craftArmed or (self.vendorRun and self.vendorRun.phase == "crafting") then
+			self:DisarmCraftButton()
+			self:VRLog("another profession opened while crafting - ending the run")
+			self:ReportVendorRun()
+		end
+		if craftButton then craftButton:Hide() end
+		self.poisonsOpenPending = nil
+		return
+	end
 	if self.poisonsOpenPending then return end
 	self.poisonsOpenPending = true
 	local tries = 0
